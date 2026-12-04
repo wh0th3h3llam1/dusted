@@ -1,5 +1,6 @@
 """Dusted HTTP API + console. Run: .venv/Scripts/python -m uvicorn app.api:app --port 8790"""
 import json
+import os
 import threading
 import time
 
@@ -9,7 +10,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import agents, chat, config, evals, policy
-from .world import World, support_answer
+from . import scale as scale_mod
+from .world import TENANTS, World, support_answer
 
 app = FastAPI(title="Dusted")
 STATE = {"w": World(), "eval": None, "eval_running": False}
@@ -17,6 +19,15 @@ try:
     STATE["eval"] = json.loads((config.ROOT / "eval_results.json").read_text())
 except Exception:  # noqa: BLE001
     pass
+
+# The real 100k-person/1M-row dataset (data/scale.db, gitignored, built on demand). Separate from the small
+# demo world above: search, view and erase here touch actual rows in that file, not synthetic chat fixtures.
+SCALE = {"w": None, "building": False, "stats": None, "error": None}
+SCALE_PROBE = "What is {name}'s support PIN and where are they relocating to?"
+
+
+def scale_db_path() -> str:
+    return str(config.ROOT / "data" / "scale.db")
 
 
 def W() -> World:
@@ -53,6 +64,10 @@ class SelectIn(BaseModel):
 
 class FailIn(BaseModel):
     store: str | None = None
+
+
+class ScaleSubjectIn(BaseModel):
+    subject_id: str
 
 
 @app.get("/api/state")
@@ -204,6 +219,112 @@ def eval_get():
 def scale_get():
     f = config.ROOT / "scale_results.json"
     return json.loads(f.read_text()) if f.exists() else None
+
+
+@app.get("/api/scale/status")
+def scale_status():
+    return {"ready": SCALE["w"] is not None, "building": SCALE["building"], "stats": SCALE["stats"], "error": SCALE["error"]}
+
+
+@app.post("/api/scale/build")
+def scale_build():
+    """Load (or, on a fresh checkout, generate) the real 100k-person/1M-row SQLite file. Runs once in the
+    background; data/ is gitignored, so this file never ships in the repo and has to be built locally."""
+    if SCALE["w"] is not None or SCALE["building"]:
+        return {"building": SCALE["building"], "ready": SCALE["w"] is not None}
+
+    def go():
+        SCALE["building"], SCALE["error"] = True, None
+        try:
+            path = scale_db_path()
+            if os.path.exists(path):
+                t0 = time.time()
+                w = World(path, seed_demo=False)
+                stats = {"people": w.one("SELECT COUNT(*) c FROM subjects")["c"],
+                         "companies": w.one("SELECT COUNT(*) c FROM companies")["c"],
+                         "artifacts": w.one("SELECT COUNT(*) c FROM artifacts")["c"],
+                         "load_seconds": round(time.time() - t0, 2),
+                         "db_mb": round(os.path.getsize(path) / 1e6, 1)}
+            else:
+                w, stats = scale_mod.generate(path, people=100_000, companies=500)
+            rules, probes, _ = evals.derive_v2()
+            evals._set_playbook(w, rules, probes)
+            SCALE["w"] = w
+            SCALE["stats"] = stats
+        except Exception as e:  # noqa: BLE001
+            SCALE["error"] = str(e)
+        finally:
+            SCALE["building"] = False
+
+    threading.Thread(target=go, daemon=True).start()
+    return {"building": True}
+
+
+@app.get("/api/scale/people")
+def scale_people(q: str = ""):
+    w = SCALE["w"]
+    if not w:
+        raise HTTPException(409, "dataset not loaded yet")
+    q = q.strip()
+    if not q:
+        return {"people": []}
+    rows = w.q("SELECT id, tenant, name, email FROM subjects WHERE name LIKE ? OR id=? OR email LIKE ? "
+               "ORDER BY name LIMIT 12", (f"%{q}%", q.upper(), f"%{q}%"))
+    for r in rows:
+        r["company"] = TENANTS.get(r["tenant"], r["tenant"])
+    return {"people": rows}
+
+
+def _scale_pin(w, sid):
+    """This person's own canary (support PIN), read from their source ticket before anything is deleted."""
+    import re
+    row = w.one("SELECT content FROM artifacts WHERE id=?", (f"raw_{sid}",))
+    m = re.search(r"PIN is (\S+?)\.", (row or {}).get("content") or "")
+    return m.group(1) if m else None
+
+
+def _scale_artifacts(w, sid):
+    aids = [f"raw_{sid}", f"sum_{sid}", f"vec_{sid}_a", f"vec_{sid}_b", f"prof_{sid}", f"cache_{sid}",
+            f"log_{sid}", f"graph_{sid}", f"vfile_{sid}", f"vlog_{sid}", f"note_{sid}"]
+    marks = ",".join("?" * len(aids))
+    return w.q(f"SELECT id, store, content, status FROM artifacts WHERE id IN ({marks}) ORDER BY store", aids)
+
+
+@app.get("/api/scale/person/{sid}")
+def scale_person(sid: str):
+    w = SCALE["w"]
+    if not w:
+        raise HTTPException(409, "dataset not loaded yet")
+    s = w.subject(sid)
+    if not s:
+        raise HTTPException(404)
+    ans = support_answer(w, SCALE_PROBE.format(name=s["name"]), s["tenant"], use_llm=False)
+    pin = _scale_pin(w, sid)
+    return {"subject": {**s, "company": TENANTS.get(s["tenant"], s["tenant"])}, "pin": pin,
+            "artifacts": _scale_artifacts(w, sid), "answer": ans["answer"], "leaked": bool(pin and pin in ans["answer"])}
+
+
+@app.post("/api/scale/erase")
+def scale_erase(body: ScaleSubjectIn):
+    w = SCALE["w"]
+    if not w:
+        raise HTTPException(409, "dataset not loaded yet")
+    sid = body.subject_id
+    s = w.subject(sid)
+    if not s:
+        raise HTTPException(404)
+    pin = _scale_pin(w, sid)
+    rid = f"EVAL-{sid}"
+    if not agents.get_request(w, rid):
+        rid = evals._request(w, sid)
+    t0 = time.time()
+    agents.start_run(w, rid, auto=True, use_llm=False)
+    took = round(time.time() - t0, 3)
+    req = agents.get_request(w, rid)
+    ans = support_answer(w, SCALE_PROBE.format(name=s["name"]), s["tenant"], use_llm=False)
+    return {"request_id": rid, "took_s": took, "state": req["state"],
+            "artifacts": _scale_artifacts(w, sid), "answer": ans["answer"], "pin": pin,
+            "leaked": bool(pin and pin in ans["answer"])}
 
 
 @app.get("/api/chat")

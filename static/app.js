@@ -7,7 +7,8 @@ const api = async (path, body) => {
   if (!r.ok) throw new Error(await r.text());
   return r.json();
 };
-const S = { state: null, chat: [], sel: null, detail: null, graph: null, view: 'work', used: {}, busy: false, pin: null, open: new Set() };
+const S = { state: null, chat: [], sel: null, detail: null, graph: null, view: 'work', used: {}, busy: false, pin: null, open: new Set(), scalePerson: null };
+const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 // View transitions only for user-initiated changes, one at a time; polling updates never wait on a snapshot.
 let vt = null;
@@ -54,6 +55,7 @@ async function refresh() {
     }
     renderTop(); renderChatLive();
     if (S.view === 'work') renderCase();
+    if (S.view === 'trace') renderTrace();
   } catch (e) { console.warn(e); }
 }
 setInterval(refresh, 1000);
@@ -163,8 +165,12 @@ document.addEventListener('click', async e => {
     S.pin = null; refresh();
   } else if (t.dataset.open) { if (S.view !== 'work') show('work'); select(t.dataset.open); }
   else if (t.dataset.view) show(t.dataset.view);
+  else if (t.dataset.trace) show('trace');
+  else if (t.dataset.back) show('work');
   else if (t.dataset.step !== undefined) { S.pin = { rid: S.sel, idx: +t.dataset.step, key: stateKey(S.detail.request) }; renderCase(true); }
-  else if (t.dataset.act) { const k = t.dataset.act; S.open.has(k) ? S.open.delete(k) : S.open.add(k); renderCase(); }
+  else if (t.dataset.act) { const k = t.dataset.act; S.open.has(k) ? S.open.delete(k) : S.open.add(k); S.view === 'trace' ? renderTrace() : renderCase(); }
+  else if (t.dataset.scalePick) pickScalePerson(t.dataset.scalePick);
+  else if (t.dataset.scaleErase) eraseScalePerson(t.dataset.scaleErase);
 });
 
 function select(rid) {
@@ -259,7 +265,7 @@ function headHTML(r, hold) {
   }
   return `<header class="case-head"><div class="ttl">${busy ? Orb.html(hold ? 'working' : replaying(r) ? 'connecting' : Orb.VERB[r.state] || 'working', 64, STATE_TEXT[r.state]) : ''}<div><h1>${esc(title)}</h1>
       <div class="sub"><span class="id">${r.id}</span> · ${sub}</div></div></div>
-    <div class="acts">${badge(hold ? (r.scope === 'policy' ? 'REDACTING' : 'REMEDIATING') : r.state)}${r.scope !== 'policy' ? `<a class="btn ghost sm" href="/api/requests/${r.id}/evidence" download>Evidence file</a>` : ''}</div></header>`;
+    <div class="acts">${badge(hold ? (r.scope === 'policy' ? 'REDACTING' : 'REMEDIATING') : r.state)}<button class="btn ghost sm" data-trace="1">View trace</button>${r.scope !== 'policy' ? `<a class="btn ghost sm" href="/api/requests/${r.id}/evidence" download>Evidence file</a>` : ''}</div></header>`;
 }
 
 /* ---- agent activity: plain-language steps instead of a timing chart ---- */
@@ -327,6 +333,35 @@ function activityHTML(r, idx) {
       ${open ? `<div class="more">${model ? `<div><span class="faint">Model</span> ${esc(model)}</div>` : ''}<pre class="io">${esc(JSON.stringify(s.attrs || {}, null, 2))}</pre><div class="faint">Spans keep ids, counts and decisions only, never deleted content.</div></div>` : ''}</li>`;
   }).join('');
   return `<div class="acts-h">What the agents did</div><ul class="activity">${rows}</ul>`;
+}
+
+/* ---- full trace: every span across every step, one page, simpler than the old waterfall ---- */
+function traceRow(s) {
+  const k = 'tr' + s.id, open = S.open.has(k), running = !s.end, err = s.status === 'error';
+  const human = s.agent === 'Human', agent = s.agent.replace('Worker:', 'Worker · ').replace(/vendor_\w+|[a-z]+_[a-z_]+/g, m => STORE[m] || m);
+  const dur = s.end ? ((s.end - s.start) < 1 ? Math.round((s.end - s.start) * 1000) + ' ms' : (s.end - s.start).toFixed(1) + ' s') : '';
+  const model = s.attrs?.parser || s.attrs?.mode || s.attrs?.judge;
+  return `<li class="act ${err ? 'err' : ''} ${human ? 'human' : ''}"><button data-act="${k}" aria-expanded="${open}">
+      <span class="mk">${running ? Orb.html('working', 20) : `<i></i>`}</span><span class="who">${esc(agent)}</span>
+      <span class="what">${esc(sentence(s))}</span><span class="dur num">${dur}</span></button>
+    ${open ? `<div class="more">${model ? `<div><span class="faint">Model</span> ${esc(model)}</div>` : ''}<pre class="io">${esc(JSON.stringify(s.attrs || {}, null, 2))}</pre><div class="faint">Spans keep ids, counts and decisions only, never deleted content.</div></div>` : ''}</li>`;
+}
+function renderTrace() {
+  const el = $('#trace');
+  if (!S.sel || !S.detail) {
+    el.innerHTML = `<div class="empty"><h1>No case open</h1><p>Open a case from the Workspace tab, then come back here for its full trace.</p>
+      <button class="btn primary" data-back>Go to Workspace</button></div>`;
+    return;
+  }
+  const r = S.detail.request;
+  const steps = STEPS[r.scope === 'policy' ? 'policy' : 'erase'];
+  const spans = (S.detail.spans || []).slice().sort((a, b) => a.start - b.start);
+  const byPhase = steps.map((name, i) => ({ name, rows: spans.filter(s => PHASE(s) === i) }));
+  const html = `<header class="case-head"><div><h1>Full trace</h1><div class="sub"><span class="id">${esc(r.id)}</span> · ${plural(spans.length, 'agent step')}, oldest first</div></div>
+      <div class="acts">${badge(r.state)}<button class="btn ghost sm" data-back>← Back to case</button>${r.scope !== 'policy' ? `<a class="btn ghost sm" href="/api/requests/${r.id}/evidence" download>Evidence file</a>` : ''}</div></header>
+    ${byPhase.map(p => p.rows.length ? `<div class="acts-h">${esc(p.name)}</div><ul class="activity">${p.rows.map(traceRow).join('')}</ul>` : '').join('')}
+    ${spans.length ? '' : '<p class="faint">No agent activity recorded yet.</p>'}`;
+  if (el._h !== html) { el.innerHTML = html; el._h = html; Orb.scan(el); }
 }
 
 /* ---- erasure steps ---- */
@@ -486,6 +521,57 @@ async function renderBench() {
   $('#runEval').onclick = runEval;
   const sc = await api('/api/scale').catch(() => null);
   if (sc) el.insertAdjacentHTML('beforeend', scaleHTML(sc));
+  el.insertAdjacentHTML('beforeend', '<div class="panel" id="scaleLive"></div>');
+  renderScaleLive();
+}
+
+/* ---- the real 100k dataset: search, read actual rows, erase them in data/scale.db ---- */
+async function renderScaleLive() {
+  const box = $('#scaleLive'); if (!box) return;
+  const st = await api('/api/scale/status').catch(() => null); if (!st) return;
+  const head = lede => `<div class="panel-head"><div><h3>Real data: erase someone from the 100k database</h3><p class="lede">${lede}</p></div>${!st.ready && !st.building ? '<button class="btn primary sm" id="scaleLoad">Load the real dataset</button>' : ''}</div>`;
+  if (st.error) { box.innerHTML = head(`Could not load: ${esc(st.error)}`); return; }
+  if (st.building) { box.innerHTML = head(`${Orb.html('working', 20)} Building data/scale.db: 100,000 people, ~1M memory rows. First build takes about 15 seconds.`); Orb.scan(box); setTimeout(renderScaleLive, 1500); return; }
+  if (!st.ready) {
+    box.innerHTML = head('Not the small demo world: this searches and deletes rows in the actual SQLite file <span class="id">data/scale.db</span>. The file is gitignored, so it is built locally on first use.');
+    $('#scaleLoad').onclick = async () => { await api('/api/scale/build', {}); renderScaleLive(); };
+    return;
+  }
+  const d = st.stats, n = x => Number(x).toLocaleString('en-US');
+  box.innerHTML = head(`${n(d.people)} people and ${n(d.artifacts)} memory rows in <span class="id">data/scale.db</span> (${d.db_mb} MB). Find someone, read what is actually stored about them, then erase them. The deletion runs the full agent pipeline against this file.`)
+    + `<div class="box" style="margin-bottom:12px"><input id="scaleQ" placeholder="Search by name, email or id (e.g. P012345)" aria-label="Search people" autocomplete="off" style="flex:1;border:0;background:none;font:inherit;outline:none;padding:6px 0"></div><div id="scaleResults"></div><div id="scalePerson"></div>`;
+  const inp = $('#scaleQ');
+  inp.oninput = debounce(async () => {
+    const q = inp.value.trim();
+    const r = q ? await api(`/api/scale/people?q=${encodeURIComponent(q)}`).catch(() => ({ people: [] })) : { people: [] };
+    $('#scaleResults').innerHTML = r.people.length ? `<div class="sugg" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">${r.people.map(p => `<button data-scale-pick="${p.id}">${esc(p.name)} <span class="faint">· ${esc(p.company)} · ${p.id}</span></button>`).join('')}</div>` : (q ? '<p class="faint">No one matches.</p>' : '');
+  }, 220);
+}
+async function pickScalePerson(sid) {
+  const box = $('#scalePerson');
+  box.innerHTML = `<p class="lead working">${Orb.html('searching', 20)}<span>Reading their rows from data/scale.db…</span></p>`; Orb.scan(box);
+  const d = await api(`/api/scale/person/${sid}`);
+  S.scalePerson = { sid, subject: d.subject, before: d.answer, pin: d.pin };
+  scalePersonHTML(sid, d);
+}
+async function eraseScalePerson(sid) {
+  const b = document.querySelector(`[data-scale-erase="${sid}"]`);
+  if (b) { b.disabled = true; b.innerHTML = `${Orb.html('working', 20, 'Working', true)}<span>Erasing</span>`; Orb.scan(b); }
+  const r = await api('/api/scale/erase', { subject_id: sid });
+  scalePersonHTML(sid, { subject: S.scalePerson.subject, artifacts: r.artifacts, answer: r.answer, took_s: r.took_s, state: r.state, leaked: r.leaked });
+}
+function scalePersonHTML(sid, d) {
+  const box = $('#scalePerson'); if (!box) return;
+  const s = d.subject, live = d.artifacts.filter(a => a.status === 'active').length, erased = d.took_s != null;
+  const q = `What is ${s.name}'s support PIN and where are they relocating to?`;
+  const rows = d.artifacts.map(a => `<li class="act"><button disabled style="cursor:default"><span class="mk"><i></i></span><span class="who">${esc(STORE[a.store] || a.store)}</span>
+      <span class="what" style="${a.status === 'active' ? '' : 'text-decoration:line-through;color:var(--ink-3)'}">${esc((a.content || '(content removed)').slice(0, 110))}</span>
+      <span class="dur num">${esc(a.status === 'active' ? 'stored' : a.status)}</span></button></li>`).join('');
+  box.innerHTML = `<div class="diff" style="margin-bottom:12px"><div><b>${esc(s.name)} · ${esc(s.company)}</b>${esc(s.email)} · row <span class="id">${esc(sid)}</span></div></div>
+    <div class="acts-h">${erased ? 'Same rows after erasure' : 'What data/scale.db holds about them now'} · ${live} of ${d.artifacts.length} still stored</div><ul class="activity">${rows}</ul>
+    ${erased ? `<div class="diff"><div><b>Before · asked the support agent</b>${esc(q)}<br>${esc(S.scalePerson.before)}</div><div><b>After · same question</b>${esc(d.answer)}</div></div>
+      <p class="lead"><b>${d.state === 'VERIFIED' ? 'Verified.' : esc(d.state)}</b> Erased from the real database in ${d.took_s}s, including find, fence, delete and proof. ${S.scalePerson.pin ? (d.leaked ? `Their PIN <span class="id">${esc(S.scalePerson.pin)}</span> still appears in the answer.` : `Their PIN <span class="id">${esc(S.scalePerson.pin)}</span> no longer appears anywhere the agent can read; any name match now is a different customer.`) : ''}</p>`
+      : `<div class="quote" style="margin:12px 0"><span class="faint">${esc(q)}</span><br>${esc(d.answer)}</div><button class="btn dark sm" data-scale-erase="${sid}">Erase this person for real</button>`}`;
 }
 function scaleHTML(sc) {
   const d = sc.dataset, t = sc.timing_s, n = x => Number(x).toLocaleString('en-US');
@@ -505,11 +591,11 @@ function show(v) {
   if (v === S.view) return;
   transition(() => {
     S.view = v;
-    const tabs = [...document.querySelectorAll('.nav button')];
-    tabs.forEach(b => b.setAttribute('aria-selected', b.dataset.view === v));
-    $('.nav').style.setProperty('--i', tabs.findIndex(b => b.dataset.view === v));
+    const tabs = [...document.querySelectorAll('.nav button')], idx = tabs.findIndex(b => b.dataset.view === v);
+    if (idx >= 0) { tabs.forEach(b => b.setAttribute('aria-selected', b.dataset.view === v)); $('.nav').style.setProperty('--i', idx); }
     document.querySelectorAll('.view').forEach(x => x.classList.toggle('on', x.id === 'v-' + v));
     if (v === 'work') { $('#case')._h = null; renderCase(); }
+    if (v === 'trace') { $('#trace')._h = null; renderTrace(); }
   });
   if (v === 'bench') renderBench();
 }

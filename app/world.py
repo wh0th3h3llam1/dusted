@@ -12,30 +12,30 @@ from sklearn.metrics.pairwise import linear_kernel
 from . import config
 
 SCHEMA = """
-CREATE TABLE subjects(id TEXT PRIMARY KEY, tenant TEXT, name TEXT, email TEXT, aliases TEXT, age INTEGER, home TEXT,
+CREATE TABLE IF NOT EXISTS subjects(id TEXT PRIMARY KEY, tenant TEXT, name TEXT, email TEXT, aliases TEXT, age INTEGER, home TEXT,
   region TEXT, country TEXT);
-CREATE TABLE policies(id TEXT PRIMARY KEY, text TEXT, field TEXT, filter TEXT, subject_ids TEXT, action TEXT,
+CREATE TABLE IF NOT EXISTS policies(id TEXT PRIMARY KEY, text TEXT, field TEXT, filter TEXT, subject_ids TEXT, action TEXT,
   status TEXT, created_at REAL);
-CREATE TABLE artifacts(id TEXT PRIMARY KEY, tenant TEXT, store TEXT, content TEXT, status TEXT,
+CREATE TABLE IF NOT EXISTS artifacts(id TEXT PRIMARY KEY, tenant TEXT, store TEXT, content TEXT, status TEXT,
   version INTEGER DEFAULT 1, created_at REAL, updated_at REAL);
-CREATE TABLE artifact_subjects(artifact_id TEXT, subject_id TEXT);
-CREATE TABLE edges(parent TEXT, child TEXT, transform TEXT);
-CREATE TABLE revocations(tenant TEXT, subject_id TEXT, epoch INTEGER, request_id TEXT, created_at REAL);
-CREATE TABLE rejected_writes(id INTEGER PRIMARY KEY AUTOINCREMENT, artifact_id TEXT, store TEXT,
+CREATE TABLE IF NOT EXISTS artifact_subjects(artifact_id TEXT, subject_id TEXT);
+CREATE TABLE IF NOT EXISTS edges(parent TEXT, child TEXT, transform TEXT);
+CREATE TABLE IF NOT EXISTS revocations(tenant TEXT, subject_id TEXT, epoch INTEGER, request_id TEXT, created_at REAL);
+CREATE TABLE IF NOT EXISTS rejected_writes(id INTEGER PRIMARY KEY AUTOINCREMENT, artifact_id TEXT, store TEXT,
   reason TEXT, ts REAL);
-CREATE TABLE requests(id TEXT PRIMARY KEY, tenant TEXT, subject_id TEXT, scope TEXT, source TEXT,
+CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, tenant TEXT, subject_id TEXT, scope TEXT, source TEXT,
   state TEXT, intake TEXT, runs TEXT, created_at REAL, updated_at REAL);
-CREATE TABLE operations(id INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT, run INTEGER, artifact_id TEXT,
+CREATE TABLE IF NOT EXISTS operations(id INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT, run INTEGER, artifact_id TEXT,
   store TEXT, action TEXT, status TEXT, reason TEXT, attempts INTEGER, ts REAL);
-CREATE TABLE approvals(id TEXT PRIMARY KEY, kind TEXT, request_id TEXT, title TEXT, detail TEXT,
+CREATE TABLE IF NOT EXISTS approvals(id TEXT PRIMARY KEY, kind TEXT, request_id TEXT, title TEXT, detail TEXT,
   status TEXT, created_at REAL, decided_at REAL);
-CREATE TABLE spans(id INTEGER PRIMARY KEY AUTOINCREMENT, trace_id TEXT, run INTEGER, agent TEXT, op TEXT,
+CREATE TABLE IF NOT EXISTS spans(id INTEGER PRIMARY KEY AUTOINCREMENT, trace_id TEXT, run INTEGER, agent TEXT, op TEXT,
   start REAL, end REAL, status TEXT, attrs TEXT);
-CREATE TABLE playbooks(version INTEGER PRIMARY KEY, rules TEXT, probes TEXT, status TEXT, note TEXT,
+CREATE TABLE IF NOT EXISTS playbooks(version INTEGER PRIMARY KEY, rules TEXT, probes TEXT, status TEXT, note TEXT,
   created_at REAL);
-CREATE TABLE oracle(artifact_id TEXT, subject_id TEXT);
-CREATE TABLE companies(id TEXT PRIMARY KEY, name TEXT, industry TEXT, hq TEXT, employees INTEGER, plan TEXT);
-CREATE TABLE patches(id TEXT PRIMARY KEY, request_id TEXT, from_version INTEGER, rules TEXT, probes TEXT,
+CREATE TABLE IF NOT EXISTS oracle(artifact_id TEXT, subject_id TEXT);
+CREATE TABLE IF NOT EXISTS companies(id TEXT PRIMARY KEY, name TEXT, industry TEXT, hq TEXT, employees INTEGER, plan TEXT);
+CREATE TABLE IF NOT EXISTS patches(id TEXT PRIMARY KEY, request_id TEXT, from_version INTEGER, rules TEXT, probes TEXT,
   rca TEXT, status TEXT, regression TEXT, created_at REAL);
 """
 # Indexes: lineage walks, subject tags and per-tenant scans stay fast at 100k+ people / 1M+ memory rows.
