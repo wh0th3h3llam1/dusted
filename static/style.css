@@ -330,3 +330,55 @@ blockquote.quote{margin:8px 0 14px}
 .timing li{grid-template-columns:220px 1fr 70px 90px}
 .timing li > span:first-child em{display:block;font-style:normal;font-size:12px;color:var(--ink-3)}
 .timing li > b{text-align:right}
+
+/* ================= v4 motion: Lenis scrolling, orbs on every wait, paced deletion playback ================= */
+.msgs{display:block;scroll-behavior:auto;overscroll-behavior:contain}
+.msgs-in{display:flex;flex-direction:column;gap:14px;min-height:100%}
+.case{scroll-behavior:auto;overscroll-behavior:contain}
+.case-in{min-height:100%}
+/* thin themed scrollbars everywhere */
+.msgs,.case,.mapwrap,.bench,pre.io{scrollbar-width:thin;scrollbar-color:#CBD5E1 transparent}
+.msgs::-webkit-scrollbar,.case::-webkit-scrollbar{width:8px}
+.msgs::-webkit-scrollbar-thumb,.case::-webkit-scrollbar-thumb{background:#D5DBE3;border-radius:8px;border:2px solid transparent;background-clip:content-box}
+.msgs:hover::-webkit-scrollbar-thumb,.case:hover::-webkit-scrollbar-thumb{background-color:#B8C2CF}
+
+/* top progress bar: indeterminate while any agent is working */
+.tprog{position:sticky;top:64px;height:2px;z-index:19;overflow:hidden;opacity:0;transition:opacity .3s var(--ease-out)}
+.tprog.on{opacity:1}
+.tprog i{position:absolute;inset:0 auto 0 0;width:40%;background:linear-gradient(90deg,transparent,var(--blue),transparent);animation:tprog 1.3s var(--ease-io) infinite}
+@keyframes tprog{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+
+/* orbs in context */
+.isl-ic{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;flex:none}
+.island canvas{display:block}
+.lead.working{display:flex;align-items:center;gap:10px}
+.note.working{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.decide > canvas{flex:none;align-self:flex-start;margin-top:3px}
+.decide{justify-content:flex-start}
+.decide > div:first-of-type{flex:1}
+.btn canvas{flex:none;margin-left:-4px}
+.card.live .mini canvas{flex:none}
+
+/* deletion playback on the map */
+.mapstat{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--ink-2);height:0;opacity:0;overflow:hidden;transition:height .3s var(--ease-out),opacity .3s var(--ease-out),margin .3s var(--ease-out)}
+.mapstat.on{height:30px;opacity:1;margin-bottom:10px}
+.mapstat b{color:var(--ink);font-weight:600;font-family:var(--mono);font-size:12.5px}
+.ms-dot{width:8px;height:8px;border-radius:50%;background:var(--red);animation:pulse 1s var(--ease-io) infinite;flex:none}
+.ms-ok{width:8px;height:8px;border-radius:50%;background:var(--green);flex:none}
+.ms-bar{flex:1;max-width:260px;height:6px;background:var(--step);border-radius:999px;overflow:hidden;margin-left:auto}
+.ms-bar i{display:block;height:100%;background:var(--ink);border-radius:999px;transition:width .5s var(--ease-out)}
+.node.targeted rect.b{stroke:#DC2626;stroke-width:2;animation:target .9s var(--ease-io) infinite}
+@keyframes target{50%{stroke-opacity:.35}}
+.node.dissolve{animation:sweep 1.5s cubic-bezier(.45,0,.25,1) both;pointer-events:none}
+@keyframes sweep{from{clip-path:inset(-4px -4px -4px 0)}to{clip-path:inset(-4px -4px -4px 100%)}}
+.node.ghost-in{animation:ghost 1.5s ease-out both}
+@keyframes ghost{from{opacity:0}to{opacity:.75}}
+.node.pop{animation:pop .7s var(--ease-out) both}
+@keyframes pop{from{opacity:.2;transform-box:fill-box}50%{opacity:1}}
+/* rule redaction: cell by cell */
+.cell.targeted{border-color:var(--red);color:var(--red);animation:target .9s var(--ease-io) infinite}
+.cell.just{animation:fill .9s var(--ease-out) both}
+@keyframes fill{0%{background:var(--surface);color:var(--amber);transform:scale(1.18)}60%{transform:scale(.88)}100%{background:var(--amber);color:#fff;transform:scale(.92)}}
+tr.busy td.who b{color:var(--red)}
+.progress li{transition:opacity .3s var(--ease-out)}
+@media (prefers-reduced-motion: reduce){.tprog i,.node.targeted rect.b,.cell.targeted,.ms-dot{animation:none}}

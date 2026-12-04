@@ -22,7 +22,7 @@
     const o = c._orb;
     o.ctx.setTransform(o.dpr, 0, 0, o.dpr, 0, 0);
     o.ctx.clearRect(0, 0, o.size, o.size);
-    o.draw(o.ctx, o.size, t * o.speed, false, o.opts);
+    o.draw(o.ctx, o.size, t * o.speed, c.dataset.dark === '1', o.opts);
   }
   function loop() {
     const t = performance.now() / 1000;
@@ -43,5 +43,5 @@
     RECEIVED: 'composing', PARSING: 'composing', DISCOVERING: 'searching', FENCED: 'weaving', REMEDIATING: 'working',
     APPLYING: 'weaving', REDACTING: 'working', VERIFYING: 'solving', LEARNING: 'connecting',
   };
-  window.Orb = { scan, VERB, html: (state, size = 20, label = '') => `<canvas data-orb="${state}" data-size="${size}" aria-label="${label || state}"></canvas>` };
+  window.Orb = { scan, VERB, html: (state, size = 20, label = '', dark = false) => `<canvas data-orb="${state}" data-size="${size}"${dark ? ' data-dark="1"' : ''} aria-label="${label || state}"></canvas>` };
 })();

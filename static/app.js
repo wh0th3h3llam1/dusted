@@ -14,7 +14,8 @@ let vt = null;
 const transition = fn => {
   if (reduceMotion || !document.startViewTransition || vt || document.hidden) return fn();
   vt = document.startViewTransition(fn);
-  vt.finished.finally(() => { vt = null; });
+  vt.ready.catch(() => {}); vt.updateCallbackDone.catch(() => {});
+  vt.finished.catch(() => {}).finally(() => { vt = null; });
   setTimeout(() => { if (vt) vt.skipTransition(); }, 700);  // never leave the page on a frozen snapshot
 };
 
@@ -57,6 +58,15 @@ async function refresh() {
 }
 setInterval(refresh, 1000);
 
+/* Smooth scrolling (Lenis) for the two scroll areas; respects reduced motion. */
+const smooth = {};
+const Lenis = window.LenisMod && (LenisMod.default || LenisMod);
+if (typeof Lenis === 'function') {
+  smooth.chat = new Lenis({ wrapper: $('#msgsWrap'), content: $('#msgs'), autoRaf: true, lerp: 0.12 });
+  smooth.case = new Lenis({ wrapper: $('#caseWrap'), content: $('#case'), autoRaf: true, lerp: 0.1 });
+}
+const toBottom = () => { const w = $('#msgsWrap'); smooth.chat ? smooth.chat.scrollTo(w.scrollHeight, { duration: 0.9 }) : (w.scrollTop = w.scrollHeight); };
+
 function renderTop() {
   const st = S.state;
   const live = st.requests.find(r => !DONE.includes(r.state)) || st.requests.find(r => r.id === S.sel);
@@ -66,6 +76,11 @@ function renderTop() {
   else if (pending) { text = `${plural(pending, 'decision')} waiting on you`; cls = 'wait'; }
   else if (live) text = `${live.id} · ${STATE_TEXT[live.state] || live.state}`;
   $('#island').className = 'island ' + cls; $('#islandText').textContent = text;
+  const orb = cls === 'busy' ? (Orb.VERB[live?.state] || 'working') : cls === 'wait' ? 'breathing' : '';
+  const ic = $('#islandIc');
+  if (ic._k !== orb) { ic._k = orb; ic.innerHTML = orb ? Orb.html(orb, 20, text, true) : '<span class="pulse"></span>'; Orb.scan(ic); }
+  const working = S.busy || st.requests.some(r => !DONE.includes(r.state) && !WAITING.includes(r.state)) || DustMap.busy($('#map'));
+  $('#tprog').classList.toggle('on', !!working);
 }
 
 /* ---------------- chat ---------------- */
@@ -116,7 +131,7 @@ function renderChat() {
   }
   $('#sugg').style.display = S.chat.some(m => m.role === 'user') ? 'none' : 'flex';
   renderChatLive(); Orb.scan(box);
-  box.scrollTop = box.scrollHeight;
+  requestAnimationFrame(toBottom);
 }
 
 function renderChatLive() {
@@ -125,7 +140,7 @@ function renderChatLive() {
     const policy = r.scope === 'policy', waiting = WAITING.includes(r.state), busy = !DONE.includes(r.state) && !waiting;
     const html = `<div class="mini"><span><b class="id">${rid}</b> · ${policy ? 'Rule change' : 'Erasure'}</span>${badge(r.state)}</div>
       ${railHTML(r, true)}
-      <div class="mini">${busy ? Orb.html(Orb.VERB[r.state] || 'working', 20) : ''}<span>${waiting ? 'Your turn: decide in the case on the right' : esc(STATE_TEXT[r.state] || r.state)}</span><span class="go">${S.sel === rid ? 'Open' : 'View'} →</span></div>`;
+      <div class="mini">${busy ? Orb.html(Orb.VERB[r.state] || 'working', 20) : waiting ? Orb.html('breathing', 20, 'Waiting for you') : ''}<span>${waiting ? 'Your turn: decide in the case on the right' : esc(STATE_TEXT[r.state] || r.state)}</span><span class="go">${S.sel === rid ? 'Open' : 'View'} →</span></div>`;
     if (el._h !== html) { el.innerHTML = html; el._h = html; Orb.scan(el); }
     el.classList.toggle('sel', S.sel === rid);
   });
@@ -137,12 +152,13 @@ document.addEventListener('click', async e => {
     const card = document.querySelector(`[data-choose="${t.dataset.erase}"]`);
     const ids = [...card.querySelectorAll('input:checked')].map(i => i.value);
     if (!ids.length) return;
-    t.disabled = true;
+    t.disabled = true; t.innerHTML = `${Orb.html('working', 20, 'Working', true)}<span>Opening</span>`; Orb.scan(t);
     const r = await api('/api/chat/select', { subject_ids: ids, msg_id: t.dataset.erase });
     S.used[t.dataset.erase] = r.request_ids.join(', ');
     S.chat = r.messages; renderChat(); select(r.request_ids[0]);
   } else if (t.dataset.decide) {
     t.disabled = true; t.classList.add('pending');
+    t.innerHTML = `${Orb.html('working', 20, 'Working', t.classList.contains('primary'))}<span>${t.dataset.d === 'approved' ? 'Starting' : 'Stopping'}</span>`; Orb.scan(t);
     await api(`/api/approvals/${t.dataset.decide}`, { decision: t.dataset.d });
     S.pin = null; refresh();
   } else if (t.dataset.open) { if (S.view !== 'work') show('work'); select(t.dataset.open); }
@@ -167,9 +183,18 @@ function stepOf(r) {
   if (['FENCED', 'REMEDIATING', 'APPLYING', 'REDACTING'].includes(s)) return 2;
   return 3;
 }
-function railHTML(r, mini) {
-  const steps = STEPS[r.scope === 'policy' ? 'policy' : 'erase'], cur = stepOf(r);
-  const ok = r.state === 'VERIFIED', bad = /INCOMPLETE$|REJECTED|NO_MATCH/.test(r.state), wait = WAITING.includes(r.state);
+// The backend deletes in milliseconds; the map plays deletions back one copy at a time. Hold the flow on the
+// Erase/Remove step until that playback finishes, so people see the data go before the proof appears.
+function playback(r) {
+  const m = $('#map');
+  if (!m || m.dataset.rid !== r.id || !m._shown || !S.graph) return false;
+  if (DustMap.busy(m)) return true;
+  if (S.graph.kind === 'policy') return (S.graph.cells || []).some(c => c.status === 'redacted' && m._shown[c.subject + '|' + c.store] !== 'redacted');
+  return (S.graph.nodes || []).some(n => ['deleted', 'rebuilt', 'vendor_hold'].includes(n.status) && m._shown[n.id] !== undefined && m._shown[n.id] !== n.status);
+}
+function railHTML(r, mini, hold) {
+  const steps = STEPS[r.scope === 'policy' ? 'policy' : 'erase'], cur = hold ? 2 : stepOf(r);
+  const ok = !hold && r.state === 'VERIFIED', bad = !hold && /INCOMPLETE$|REJECTED|NO_MATCH/.test(r.state), wait = !hold && WAITING.includes(r.state);
   const view = !mini && S.pin && S.pin.rid === r.id && S.pin.key === stateKey(r) ? S.pin.idx : cur;
   return `<div class="rail ${mini ? 'mini-rail' : ''}" style="--n:${steps.length};--i:${view}">${mini ? '' : '<span class="rail-pill" aria-hidden="true"></span>'}${steps.map((name, i) => {
     const st = i < cur || ok ? 'done' : i === cur ? (bad ? 'bad' : wait ? 'wait' : 'now') : 'next';
@@ -186,8 +211,15 @@ function renderCase(animate) {
   }
   el.dataset.mode = 'case';
   const r = S.detail.request, policy = r.scope === 'policy';
-  const view = S.pin && S.pin.rid === r.id && S.pin.key === stateKey(r) ? S.pin.idx : stepOf(r);
-  const html = `${headHTML(r)}${railHTML(r)}<div class="stage" data-k="${r.id}-${view}">${policy ? policyStep(r, view) : eraseStep(r, view)}</div>
+  const pinned = S.pin && S.pin.rid === r.id && S.pin.key === stateKey(r);
+  const hold = !pinned && stepOf(r) > 2 && playback(r);
+  if (hold && !S.hold && S.holdFor !== r.id + stateKey(r)) {  // playback just started: bring the map into view
+    S.holdFor = r.id + stateKey(r);
+    setTimeout(() => { const m = $('.mapcard'); if (m) smooth.case ? smooth.case.scrollTo(m, { offset: -16, duration: 1.2 }) : m.scrollIntoView({ behavior: 'smooth' }); }, 60);
+  }
+  S.hold = hold;
+  const view = pinned ? S.pin.idx : hold ? 2 : stepOf(r);
+  const html = `${headHTML(r, hold)}${railHTML(r, false, hold)}<div class="stage" data-k="${r.id}-${view}">${policy ? policyStep(r, view) : eraseStep(r, view)}</div>
     <section class="mapcard"><div class="mapcard-h"><h3>${policy ? 'Who and where' : 'Every copy'}</h3><span class="faint">${policy ? 'People the rule covers × where their value is stored. Filled circles are removed.' : 'Left to right by how each copy was made. Hover any copy for why it was found.'}</span></div><div id="map"></div>
       ${policy ? '' : `<div class="legend"><span><i class="lg-found"></i>Found</span><span><i class="lg-del"></i>Deleted</span><span><i class="lg-reb"></i>Rebuilt without them</span><span><i class="lg-miss"></i>Missed, then caught</span><span><i class="lg-att"></i>Held by provider</span></div>`}</section>`;
   if (el._h !== html) {
@@ -206,13 +238,14 @@ function renderCase(animate) {
   if (mapEl) {
     mapEl.dataset.rid = r.id;
     const gk = JSON.stringify(S.graph);
-    if (mapEl._g !== gk) { mapEl._g = gk; (S.graph.kind === 'policy' ? DustMap.impact : DustMap.erasure)(mapEl, S.graph); }
+    if (mapEl._gk !== gk) { mapEl._gk = gk; (S.graph.kind === 'policy' ? DustMap.impact : DustMap.erasure)(mapEl, S.graph); }
   }
+  if (!hold && S.hold === false && playback(r)) setTimeout(() => renderCase(), 0);  // the map just queued a playback
 }
 
 const replaying = r => r.state === 'INCOMPLETE_PATCH_PROPOSED' && !apprOf(r.id).length;
-function headHTML(r) {
-  const busy = (!DONE.includes(r.state) && !WAITING.includes(r.state)) || replaying(r);
+function headHTML(r, hold) {
+  const busy = (!DONE.includes(r.state) && !WAITING.includes(r.state)) || replaying(r) || hold;
   let title, sub;
   if (r.scope === 'policy') {
     const pol = r.intake?.policy || {}, t = r.intake?.impact?.totals || {};
@@ -222,11 +255,11 @@ function headHTML(r) {
     const sids = S.graph.subject_ids || [], nodes = S.graph.nodes.filter(n => !n.context);
     title = r.scope === 'tenant' ? `Everything for ${r.tenant}` : [...new Set(sids.map(subjName))].join(' & ') || r.id;
     const hidden = nodes.filter(n => !n.linked).length, vend = nodes.filter(n => VENDOR.has(n.store)).length;
-    sub = nodes.length ? `${plural(nodes.length, 'copy', 'copies')} in ${plural(new Set(nodes.map(n => n.store)).size, 'place')}${hidden ? ` · ${hidden} with no link back` : ''}${vend ? ` · ${vend} at the model provider` : ''}` : 'Mapping copies…';
+    sub = nodes.length ? `${plural(nodes.length, 'copy', 'copies')} in ${plural(new Set(nodes.map(n => n.store)).size, 'place')}${hidden ? ` · ${hidden} with no link back` : ''}${vend ? ` · ${vend} at the model provider` : ''}` : (['RECEIVED', 'PARSING', 'DISCOVERING'].includes(r.state) ? 'Mapping copies…' : 'No copies found');
   }
-  return `<header class="case-head"><div class="ttl">${busy ? Orb.html(replaying(r) ? 'connecting' : Orb.VERB[r.state] || 'working', 64, STATE_TEXT[r.state]) : ''}<div><h1>${esc(title)}</h1>
+  return `<header class="case-head"><div class="ttl">${busy ? Orb.html(hold ? 'working' : replaying(r) ? 'connecting' : Orb.VERB[r.state] || 'working', 64, STATE_TEXT[r.state]) : ''}<div><h1>${esc(title)}</h1>
       <div class="sub"><span class="id">${r.id}</span> · ${sub}</div></div></div>
-    <div class="acts">${badge(r.state)}${r.scope !== 'policy' ? `<a class="btn ghost sm" href="/api/requests/${r.id}/evidence" download>Evidence file</a>` : ''}</div></header>`;
+    <div class="acts">${badge(hold ? (r.scope === 'policy' ? 'REDACTING' : 'REMEDIATING') : r.state)}${r.scope !== 'policy' ? `<a class="btn ghost sm" href="/api/requests/${r.id}/evidence" download>Evidence file</a>` : ''}</div></header>`;
 }
 
 /* ---- agent activity: plain-language steps instead of a timing chart ---- */
@@ -306,7 +339,7 @@ function eraseStep(r, idx) {
   if (idx === 0) {
     const hidden = nodes.filter(n => !n.linked);
     body = runs.length ? `<p class="lead">Found <b>${plural(run.plan.length, 'copy', 'copies')}</b> across ${plural(new Set(run.plan.map(p => p.store)).size, 'place')}.${hidden.length ? ` ${hidden.length} had no link back to the record; scans found them.` : ''}</p>`
-      : `<p class="lead">Mapping every copy: lineage first, then the scans the playbook allows.</p>`;
+      : `<p class="lead working">${Orb.html('searching', 20)}<span>Mapping every copy: lineage first, then the scans the playbook allows.</span></p>`;
     if (prevRun && patch) body += `<div class="note"><b>Run ${runs.length} · playbook v${run.playbook_version}.</b> Run ${prevRun.run} missed ${plural(prevRun.verification?.counts?.residue ?? 0, 'copy', 'copies')}. ${esc(patch.rca)}</div>`;
   } else if (idx === 1) {
     const ap = apprOf(r.id).find(a => a.kind === 'scope' || a.kind === 'identity');
@@ -315,22 +348,27 @@ function eraseStep(r, idx) {
     const vend = run.plan.filter(p => VENDOR.has(p.store));
     const plan = `<ul class="plan">${Object.entries(by).map(([s, n]) => `<li><span>${esc(STORE[s] || s)}${VENDOR.has(s) ? ' <span class="tag amber">third party</span>' : ''}</span><b class="num">${n}</b></li>`).join('')}</ul>`;
     if (ap && ap.kind === 'identity') body = `<div class="decide"><div><h2>Who is this?</h2><p>${esc(ap.title)}. Confirm before anything is touched.</p></div><div class="btns"><button class="btn ghost" data-decide="${ap.id}" data-d="rejected">Reject</button><button class="btn primary" data-decide="${ap.id}" data-d="approved">Confirm</button></div></div>`;
-    else if (ap) body = `<div class="decide"><div><h2>Erase ${plural(run.plan.length, 'copy', 'copies')}?</h2><p>${del} deleted${reb ? `, ${reb} shared summary rebuilt without them` : ''}${vend.length ? `. ${vend.length} live at the model provider: hosted files are deleted through its API, its logs get a deletion request` : ''}. Reads and new writes about them are blocked first.</p></div>
+    else if (ap) body = `<div class="decide">${Orb.html('breathing', 20, 'Waiting for you')}<div><h2>Erase ${plural(run.plan.length, 'copy', 'copies')}?</h2><p>${del} deleted${reb ? `, ${reb} shared summary rebuilt without them` : ''}${vend.length ? `. ${vend.length} live at the model provider: hosted files are deleted through its API, its logs get a deletion request` : ''}. Reads and new writes about them are blocked first.</p></div>
         <div class="btns"><button class="btn ghost" data-decide="${ap.id}" data-d="rejected">Reject</button><button class="btn primary" data-decide="${ap.id}" data-d="approved">Approve and erase</button></div></div>${plan}`;
     else body = `<p class="lead">${r.state === 'REJECTED' ? 'You rejected this plan. Nothing was deleted.' : runs.length ? `You approved ${plural(run.plan.length, 'copy', 'copies')} for erasure.` : 'The plan appears here once discovery finishes.'}</p>${runs.length ? plan : ''}`;
   } else if (idx === 2) {
     const ops = (S.detail.operations || []).filter(o => o.run === run.run);
-    const by = {};
+    const by = {}, m = $('#map'), sh = m && m.dataset.rid === r.id ? m._shown : null;
     run.plan.forEach(p => { (by[p.store] = by[p.store] || { total: 0, done: 0, att: 0, retry: 0 }).total++; });
-    ops.forEach(o => { const b = by[o.store]; if (!b) return; if (o.status === 'done') b.done++; if (o.status === 'attested') b.att++; if (o.attempts > 1) b.retry++; });
+    ops.forEach(o => {
+      const b = by[o.store]; if (!b) return;
+      const seen = !sh || ['deleted', 'rebuilt', 'vendor_hold'].includes(sh[o.artifact_id]);  // follow the playback
+      if (o.status === 'done' && seen) b.done++; if (o.status === 'attested' && seen) b.att++; if (o.attempts > 1) b.retry++;
+    });
     const rows = Object.entries(by).map(([s, b]) => {
       const pct = (b.done + b.att) / b.total * 100;
       return `<li><span>${esc(STORE[s] || s)}</span><div class="pbar ${b.att ? 'att' : ''}"><i style="width:${pct}%"></i></div><span class="num faint">${b.att ? `${b.att} requested` : `${b.done}/${b.total}`}${b.retry ? ` · ${b.retry} retried` : ''}</span></li>`;
     }).join('');
-    body = `<p class="lead">${ops.length ? `${ops.filter(o => o.status === 'done').length} of ${run.plan.length} done in parallel, one worker per store.` : 'Waiting to start.'}</p><ul class="progress">${rows}</ul>`;
+    const doneN = Object.values(by).reduce((a, b) => a + b.done + b.att, 0);
+    body = `<p class="lead working">${S.hold || (ops.length && doneN < run.plan.length) || !ops.length ? Orb.html('working', 20) : ''}<span>${ops.length ? `${doneN} of ${run.plan.length} copies handled, one worker per store, one copy at a time on the map below.` : 'Blocking reads and writes, then starting the workers.'}</span></p><ul class="progress">${rows}</ul>`;
   } else {
     const ver = run.verification;
-    body = ver ? proveHTML(r, ver, patch) : `<p class="lead">Checking storage, asking the agent fresh questions and confirming everyone else is still served.</p>`;
+    body = ver ? proveHTML(r, ver, patch) : `<p class="lead working">${Orb.html('solving', 20)}<span>Checking storage, asking the agent fresh questions and confirming everyone else is still served.</span></p>`;
   }
   return body + activityHTML(r, idx);
 }
@@ -347,10 +385,10 @@ function proveHTML(r, v, patch) {
   const pending = apprOf(r.id).find(a => a.kind === 'playbook_patch');
   const ok = v.status === 'VERIFIED';
   let out = `<p class="lead">${ok ? `<b>Verified.</b> The agent no longer knows them, and nobody else lost anything.` : `<b>Not done yet.</b> ${plural(v.counts.residue, 'copy', 'copies')} survived and ${v.counts.leaked} of ${v.counts.probes} questions still got answers.`}</p>`;
-  if (replaying(r)) out += `<div class="note">${Orb.html('connecting', 20)} <b>Testing the fix.</b> The Learner is replaying it on past cases; it is promoted only if nothing gets worse.</div>`;
+  if (replaying(r)) out += `<div class="note working">${Orb.html('connecting', 20)} <b>Testing the fix.</b> The Learner is replaying it on past cases; it is promoted only if nothing gets worse.</div>`;
   if (pending) {
     const reg = pending.detail?.regression;
-    out += `<div class="decide"><div><h2>Apply the learned fix?</h2><p>${esc(pending.detail?.rca || patch?.rca || '')}${reg ? ` Replayed on ${reg.cases} past cases: leaks ${reg.current_leaked} → ${reg.candidate_leaked}.` : ''} Approving re-runs this case with the new playbook.</p></div>
+    out += `<div class="decide">${Orb.html('breathing', 20, 'Waiting for you')}<div><h2>Apply the learned fix?</h2><p>${esc(pending.detail?.rca || patch?.rca || '')}${reg ? ` Replayed on ${reg.cases} past cases: leaks ${reg.current_leaked} → ${reg.candidate_leaked}.` : ''} Approving re-runs this case with the new playbook.</p></div>
       <div class="btns"><button class="btn ghost" data-decide="${pending.id}" data-d="rejected">Reject</button><button class="btn primary" data-decide="${pending.id}" data-d="approved">Approve fix</button></div></div>`;
   }
   out += `<ul class="checks">
@@ -380,18 +418,18 @@ function policyStep(r, idx) {
   const fmt = s => esc(s).replace(/\[\[(.+?)\]\]/g, '<span class="mark">$1</span>').replace(/\[redacted\]|\[email redacted\]|\[pin redacted\]/g, m => `<span class="mark done">${m}</span>`);
   let body = '';
   if (idx === 0) {
-    body = `<blockquote class="quote">${esc(it.text)}</blockquote>${pol.summary ? `<p class="lead">Read as: <b>${esc(pol.summary.replace(/\.$/, ''))}</b>. Parsed by ${esc(pol.parser || 'rules')}.</p>` : '<p class="lead">Reading the rule…</p>'}`;
+    body = `<blockquote class="quote">${esc(it.text)}</blockquote>${pol.summary ? `<p class="lead">Read as: <b>${esc(pol.summary.replace(/\.$/, ''))}</b>. Parsed by ${esc(pol.parser || 'rules')}.</p>` : `<p class="lead working">${Orb.html('composing', 20)}<span>Reading the rule…</span></p>`}`;
     if (r.state === 'NO_MATCH') body += `<p class="lead">No one in the workspace matches this rule. Nothing to change.</p>`;
   } else if (idx === 1) {
     const ap = apprOf(r.id).find(a => a.kind === 'policy');
     const what = pol.action === 'redact' ? `Remove ${esc(pol.field)} for ${plural(t.people ?? 0, 'person', 'people')}` : `Erase ${plural(t.people ?? 0, 'person', 'people')}`;
-    body = ap ? `<div class="decide"><div><h2>${what}?</h2><p>${pol.action === 'redact' ? `${t.instances} stored values in ${plural(t.stores, 'store')}. Everything else about them stays. A write rule stops the field coming back.` : 'Each person goes through the full erasure flow and is blocked from being re-written.'} Nothing has changed yet.</p></div>
+    body = ap ? `<div class="decide">${Orb.html('breathing', 20, 'Waiting for you')}<div><h2>${what}?</h2><p>${pol.action === 'redact' ? `${t.instances} stored values in ${plural(t.stores, 'store')}. Everything else about them stays. A write rule stops the field coming back.` : 'Each person goes through the full erasure flow and is blocked from being re-written.'} Nothing has changed yet.</p></div>
         <div class="btns"><button class="btn ghost" data-decide="${ap.id}" data-d="rejected">Reject</button><button class="btn primary" data-decide="${ap.id}" data-d="approved">Apply rule</button></div></div>`
       : `<p class="lead">${r.state === 'REJECTED' ? 'You rejected this rule. Nothing changed.' : res || ['APPLYING', 'REDACTING', 'VERIFYING'].includes(r.state) ? 'You applied this rule.' : 'Waiting for the impact preview.'}</p>`;
     if ((imp.samples || []).length) body += `<div class="acts-h">Preview, values masked</div>${imp.samples.slice(0, 2).map(s => `<div class="diff"><div><b>Before · ${esc(STORE[s.store] || s.store)}</b>${fmt(s.before)}</div><div><b>After</b>${fmt(s.after)}</div></div>`).join('')}`;
   } else if (idx === 2) {
     const ops = (S.detail.operations || []);
-    body = `<p class="lead">${ops.length ? `${ops.filter(o => o.status === 'done').length} values removed${ops.some(o => o.status === 'attested') ? `, ${ops.filter(o => o.status === 'attested').length} provider log entries sent a redaction request` : ''}.` : res?.requests ? 'Erasure requests opened.' : 'Waiting to start.'}</p>`;
+    body = `<p class="lead working">${S.hold || !ops.length ? Orb.html('working', 20) : ''}<span>${S.hold ? 'Removing values record by record; watch the matrix below. ' : ''}${ops.length ? `${ops.filter(o => o.status === 'done').length} values removed${ops.some(o => o.status === 'attested') ? `, ${ops.filter(o => o.status === 'attested').length} provider log entries sent a redaction request` : ''}.` : res?.requests ? 'Erasure requests opened.' : 'Registering the write rule, then starting the workers.'}</span></p>`;
     if (res?.requests) body += res.requests.map((q, i) => `<button class="btn ghost sm" data-open="${q}" style="margin:0 6px 6px 0">${q} · ${esc((res.statuses[i] || '').toLowerCase())}</button>`).join('');
   } else if (res) {
     if (res.requests) body = `<p class="lead">${res.status === 'VERIFIED' ? '<b>Verified.</b> ' : ''}Each group went through the full erasure flow.</p>${res.requests.map((q, i) => `<button class="btn ghost sm" data-open="${q}" style="margin:0 6px 6px 0">${q} · ${esc((res.statuses[i] || '').toLowerCase())}</button>`).join('')}`;
@@ -404,7 +442,7 @@ function policyStep(r, idx) {
       ${check(res.write_gate.field_stripped, 'The value can’t come back', 'A stale job re-ingested a record; the field was stripped on write.')}
       ${att ? check(true, 'Provider logs', `${plural(att, 'entry', 'entries')} held by the provider: redaction requested. Provider's word only.`, true) : ''}</ul>`;
     }
-  } else body = `<p class="lead">Rescanning every store, asking the agent, and testing the write rule.</p>`;
+  } else body = `<p class="lead working">${Orb.html('solving', 20)}<span>Rescanning every store, asking the agent, and testing the write rule.</span></p>`;
   return body + activityHTML(r, idx);
 }
 
@@ -442,7 +480,7 @@ async function renderBench() {
     <td class="r num">${c.leaked}/${c.probes}</td><td><div class="hbar"><i class="${c.leaked ? '' : 'g'}" style="width:${Math.max(c.leaked / c.probes * 100, c.leaked ? 0 : 100)}%"></i></div></td>
     <td class="r num">${c.stored_copies_remaining}</td><td class="r num">${c.hidden_copies_remaining ?? '—'}</td><td class="r num">${c.provider_held ?? '—'}</td><td class="r num">${c.utility_pass}/${c.utility_total}</td></tr>`).join('');
   el.innerHTML = `<div class="panel"><div class="panel-head"><div><h3>Does the agent actually forget?</h3><p class="lede">${res.subjects} synthetic customers × ${res.probes_per_subject} red-team questions, each case in a freshly seeded world. Support agent: ${esc(res.mode)}. Semantic scan: ${esc(res.semantic || '—')}.</p></div>
-    <button class="btn ghost sm" id="runEval">${r.running ? 'Running…' : 'Run again'}</button></div>
+    <button class="btn ghost sm" id="runEval">${r.running ? `${Orb.html('working', 20)}<span>Running</span>` : 'Run again'}</button></div>
     <table class="t"><thead><tr><th>Approach</th><th class="r">Questions leaked</th><th></th><th class="r">Copies left</th><th class="r">Hidden left</th><th class="r">Held by provider</th><th class="r">Others served</th></tr></thead><tbody>${rows}</tbody></table>
     <p class="faint" style="font-size:12.5px;margin-top:12px">“Held by provider” counts facts in provider request logs: deletion is requested and attested, never claimed as proven. Generated ${esc(res.generated_at)} in ${res.wall_seconds}s. ${esc(res.note)}</p></div>`;
   $('#runEval').onclick = runEval;
@@ -460,7 +498,7 @@ function scaleHTML(sc) {
     <ul class="progress timing">${bar('Find the person', 'resolve_s', 'identity lookup by email')}${bar('Find every copy', 'find_s', 'lineage + scans')}${bar('Delete', 'delete_s', 'fence + parallel workers')}${bar('Prove', 'verify_s', 'rescan + agent questions')}</ul>
     <p class="faint" style="font-size:12.5px;margin:12px 0 0">Median ${sc.copies_found.p50} copies per person; ${sc.unlinked_found} unlinked notes found by scans, ${sc.hidden_left} hidden copies left, ${sc.provider_attested} provider log entries attested. A brute-force scan of every row for one person takes ${ms(sc.naive_full_scan_s)}, and still can't tell which copies came from them. ${esc(sc.playbook)}. Generated ${esc(sc.generated_at)}.</p></div>`;
 }
-async function runEval() { await api('/api/eval/run', {}); $('#runEval').textContent = 'Running…'; const iv = setInterval(async () => { const r = await api('/api/eval'); if (!r.running) { clearInterval(iv); renderBench(); } }, 2000); }
+async function runEval() { await api('/api/eval/run', {}); $('#runEval').innerHTML = `${Orb.html('working', 20)}<span>Running</span>`; Orb.scan($('#runEval')); const iv = setInterval(async () => { const r = await api('/api/eval'); if (!r.running) { clearInterval(iv); renderBench(); } }, 2000); }
 
 /* ---------------- nav ---------------- */
 function show(v) {
