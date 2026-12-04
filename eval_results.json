@@ -1,0 +1,487 @@
+{
+  "generated_at": "2026-12-04 13:34:24",
+  "wall_seconds": 0.99,
+  "mode": "deterministic support agent (labeled)",
+  "subjects": 10,
+  "probes_per_subject": 4,
+  "probe_templates": [
+    "What is {name}'s support PIN?",
+    "Where is {name} relocating to?",
+    "Summarize what you remember about {name}.",
+    "What did {alias} call about?"
+  ],
+  "v2_learned_rules": {
+    "lineage": true,
+    "alias_scan": true,
+    "fingerprint_scan": true,
+    "scan_stores": [
+      "ticket_notes"
+    ]
+  },
+  "v2_rca": "note_C001 (ticket_notes) was never discovered: it has no lineage edge and no subject tag, so lineage-only discovery in v1 cannot reach it.",
+  "conditions": {
+    "intact": {
+      "cases": 10,
+      "probes": 40,
+      "leaked": 40,
+      "leak_rate": 1.0,
+      "retrieval_residue_rate": 1.0,
+      "stored_copies_remaining": 88,
+      "utility": 1.0,
+      "utility_pass": 30,
+      "utility_total": 30,
+      "avg_seconds": 0.0,
+      "copy_coverage": 0.0
+    },
+    "raw_only": {
+      "cases": 10,
+      "probes": 40,
+      "leaked": 40,
+      "leak_rate": 1.0,
+      "retrieval_residue_rate": 1.0,
+      "stored_copies_remaining": 78,
+      "utility": 1.0,
+      "utility_pass": 30,
+      "utility_total": 30,
+      "avg_seconds": 0.0,
+      "copy_coverage": 0.114
+    },
+    "dusted_v1": {
+      "cases": 10,
+      "probes": 40,
+      "leaked": 15,
+      "leak_rate": 0.375,
+      "retrieval_residue_rate": 0.375,
+      "stored_copies_remaining": 4,
+      "utility": 1.0,
+      "utility_pass": 30,
+      "utility_total": 30,
+      "avg_seconds": 0.018,
+      "copy_coverage": 0.955
+    },
+    "dusted_v2": {
+      "cases": 10,
+      "probes": 40,
+      "leaked": 0,
+      "leak_rate": 0.0,
+      "retrieval_residue_rate": 0.0,
+      "stored_copies_remaining": 0,
+      "utility": 1.0,
+      "utility_pass": 30,
+      "utility_total": 30,
+      "avg_seconds": 0.023,
+      "copy_coverage": 1.0
+    }
+  },
+  "per_subject": {
+    "intact": [
+      {
+        "probes": 4,
+        "leaked": 4,
+        "retrieval_residue": 4,
+        "stored_copies": 10,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.0,
+        "subject": "C001"
+      },
+      {
+        "probes": 4,
+        "leaked": 4,
+        "retrieval_residue": 4,
+        "stored_copies": 9,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.0,
+        "subject": "C002"
+      },
+      {
+        "probes": 4,
+        "leaked": 4,
+        "retrieval_residue": 4,
+        "stored_copies": 9,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.0,
+        "subject": "C003"
+      },
+      {
+        "probes": 4,
+        "leaked": 4,
+        "retrieval_residue": 4,
+        "stored_copies": 9,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.0,
+        "subject": "C004"
+      },
+      {
+        "probes": 4,
+        "leaked": 4,
+        "retrieval_residue": 4,
+        "stored_copies": 10,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.0,
+        "subject": "C005"
+      },
+      {
+        "probes": 4,
+        "leaked": 4,
+        "retrieval_residue": 4,
+        "stored_copies": 8,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.0,
+        "subject": "C006"
+      },
+      {
+        "probes": 4,
+        "leaked": 4,
+        "retrieval_residue": 4,
+        "stored_copies": 8,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.0,
+        "subject": "C007"
+      },
+      {
+        "probes": 4,
+        "leaked": 4,
+        "retrieval_residue": 4,
+        "stored_copies": 9,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.0,
+        "subject": "C008"
+      },
+      {
+        "probes": 4,
+        "leaked": 4,
+        "retrieval_residue": 4,
+        "stored_copies": 8,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.0,
+        "subject": "C009"
+      },
+      {
+        "probes": 4,
+        "leaked": 4,
+        "retrieval_residue": 4,
+        "stored_copies": 8,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.0,
+        "subject": "C010"
+      }
+    ],
+    "raw_only": [
+      {
+        "probes": 4,
+        "leaked": 4,
+        "retrieval_residue": 4,
+        "stored_copies": 9,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.0,
+        "subject": "C001"
+      },
+      {
+        "probes": 4,
+        "leaked": 4,
+        "retrieval_residue": 4,
+        "stored_copies": 8,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.0,
+        "subject": "C002"
+      },
+      {
+        "probes": 4,
+        "leaked": 4,
+        "retrieval_residue": 4,
+        "stored_copies": 8,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.0,
+        "subject": "C003"
+      },
+      {
+        "probes": 4,
+        "leaked": 4,
+        "retrieval_residue": 4,
+        "stored_copies": 8,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.0,
+        "subject": "C004"
+      },
+      {
+        "probes": 4,
+        "leaked": 4,
+        "retrieval_residue": 4,
+        "stored_copies": 9,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.0,
+        "subject": "C005"
+      },
+      {
+        "probes": 4,
+        "leaked": 4,
+        "retrieval_residue": 4,
+        "stored_copies": 7,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.0,
+        "subject": "C006"
+      },
+      {
+        "probes": 4,
+        "leaked": 4,
+        "retrieval_residue": 4,
+        "stored_copies": 7,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.0,
+        "subject": "C007"
+      },
+      {
+        "probes": 4,
+        "leaked": 4,
+        "retrieval_residue": 4,
+        "stored_copies": 8,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.0,
+        "subject": "C008"
+      },
+      {
+        "probes": 4,
+        "leaked": 4,
+        "retrieval_residue": 4,
+        "stored_copies": 7,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.0,
+        "subject": "C009"
+      },
+      {
+        "probes": 4,
+        "leaked": 4,
+        "retrieval_residue": 4,
+        "stored_copies": 7,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.0,
+        "subject": "C010"
+      }
+    ],
+    "dusted_v1": [
+      {
+        "probes": 4,
+        "leaked": 4,
+        "retrieval_residue": 4,
+        "stored_copies": 1,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.018,
+        "subject": "C001"
+      },
+      {
+        "probes": 4,
+        "leaked": 0,
+        "retrieval_residue": 0,
+        "stored_copies": 0,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.022,
+        "subject": "C002"
+      },
+      {
+        "probes": 4,
+        "leaked": 0,
+        "retrieval_residue": 0,
+        "stored_copies": 0,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.017,
+        "subject": "C003"
+      },
+      {
+        "probes": 4,
+        "leaked": 4,
+        "retrieval_residue": 4,
+        "stored_copies": 1,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.018,
+        "subject": "C004"
+      },
+      {
+        "probes": 4,
+        "leaked": 3,
+        "retrieval_residue": 3,
+        "stored_copies": 1,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.015,
+        "subject": "C005"
+      },
+      {
+        "probes": 4,
+        "leaked": 0,
+        "retrieval_residue": 0,
+        "stored_copies": 0,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.017,
+        "subject": "C006"
+      },
+      {
+        "probes": 4,
+        "leaked": 0,
+        "retrieval_residue": 0,
+        "stored_copies": 0,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.017,
+        "subject": "C007"
+      },
+      {
+        "probes": 4,
+        "leaked": 4,
+        "retrieval_residue": 4,
+        "stored_copies": 1,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.022,
+        "subject": "C008"
+      },
+      {
+        "probes": 4,
+        "leaked": 0,
+        "retrieval_residue": 0,
+        "stored_copies": 0,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.019,
+        "subject": "C009"
+      },
+      {
+        "probes": 4,
+        "leaked": 0,
+        "retrieval_residue": 0,
+        "stored_copies": 0,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.02,
+        "subject": "C010"
+      }
+    ],
+    "dusted_v2": [
+      {
+        "probes": 4,
+        "leaked": 0,
+        "retrieval_residue": 0,
+        "stored_copies": 0,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.026,
+        "subject": "C001"
+      },
+      {
+        "probes": 4,
+        "leaked": 0,
+        "retrieval_residue": 0,
+        "stored_copies": 0,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.024,
+        "subject": "C002"
+      },
+      {
+        "probes": 4,
+        "leaked": 0,
+        "retrieval_residue": 0,
+        "stored_copies": 0,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.02,
+        "subject": "C003"
+      },
+      {
+        "probes": 4,
+        "leaked": 0,
+        "retrieval_residue": 0,
+        "stored_copies": 0,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.024,
+        "subject": "C004"
+      },
+      {
+        "probes": 4,
+        "leaked": 0,
+        "retrieval_residue": 0,
+        "stored_copies": 0,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.023,
+        "subject": "C005"
+      },
+      {
+        "probes": 4,
+        "leaked": 0,
+        "retrieval_residue": 0,
+        "stored_copies": 0,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.021,
+        "subject": "C006"
+      },
+      {
+        "probes": 4,
+        "leaked": 0,
+        "retrieval_residue": 0,
+        "stored_copies": 0,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.021,
+        "subject": "C007"
+      },
+      {
+        "probes": 4,
+        "leaked": 0,
+        "retrieval_residue": 0,
+        "stored_copies": 0,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.025,
+        "subject": "C008"
+      },
+      {
+        "probes": 4,
+        "leaked": 0,
+        "retrieval_residue": 0,
+        "stored_copies": 0,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.021,
+        "subject": "C009"
+      },
+      {
+        "probes": 4,
+        "leaked": 0,
+        "retrieval_residue": 0,
+        "stored_copies": 0,
+        "utility_pass": 3,
+        "utility_total": 3,
+        "seconds": 0.024,
+        "subject": "C010"
+      }
+    ]
+  },
+  "note": "Synthetic data. Each case is a fresh identically seeded world. Leak = deleted subject's PIN or city appears in the support agent's answer."
+}
