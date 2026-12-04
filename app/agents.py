@@ -37,6 +37,14 @@ def span(w: World, trace_id, run, agent, op, **attrs):
 # ---------------- requests / approvals ----------------
 
 
+def req_subjects(w, req):
+    """Subject ids a request covers: the whole tenant, or one person's profile(s) (duplicates resolved at intake)."""
+    if req["scope"] == "tenant":
+        return [s["id"] for s in w.q("SELECT id FROM subjects WHERE tenant=?", (req["tenant"],))]
+    intake = req["intake"] if isinstance(req["intake"], dict) else json.loads(req["intake"] or "{}")
+    return intake.get("subject_ids") or [req["subject_id"]]
+
+
 def get_request(w, rid):
     r = w.one("SELECT * FROM requests WHERE id=?", (rid,))
     if r:
@@ -116,8 +124,13 @@ def intake(w: World, fixture_id=None, raw=None, source="api", auto=False):
     with span(w, rid, 0, "Intake", "parse_request", source=source) as s:
         parsed = intake_parse(raw)
         subj = None
+        same = []
         if parsed.get("subject_email"):
-            subj = w.one("SELECT * FROM subjects WHERE lower(email)=lower(?)", (parsed["subject_email"],))
+            same = w.q("SELECT * FROM subjects WHERE lower(email)=lower(?) ORDER BY id", (parsed["subject_email"],))
+            subj = same[0] if same else None
+            if len(same) > 1:  # identity resolution: several profiles share this verified email
+                parsed["subject_ids"] = [x["id"] for x in same]
+                s.update(identity_profiles=[x["id"] for x in same], identity_rule="same verified email")
         if not subj and parsed.get("subject_name"):
             subj = w.one("SELECT * FROM subjects WHERE lower(name)=lower(?)", (parsed["subject_name"],))
         scope = parsed.get("scope") or "subject"
@@ -156,10 +169,56 @@ def fingerprints(w, subject_ids):
     return fps
 
 
+SEM_JUDGE = ("You audit an AI agent's memory for a privacy erasure. Answer only 'yes' or 'no'. Say yes ONLY if the "
+             "candidate memory is about the SAME specific person as the source record, even if paraphrased, abbreviated "
+             "to initials, or with places described indirectly (e.g. 'Portugal's capital' = Lisbon). Different person = no.")
+SEM_SHORTLIST = 0.30  # cosine floor for the embedding shortlist; the LLM judge makes the final call
+
+
+def semantic_available(w):
+    return bool(getattr(w, "semantic_retrieval", False)) and config.llm_available()
+
+
+def semantic_matches(w, rid, tenant, subject_ids, exclude=(), top=6):
+    """Embedding shortlist + LLM confirmation. Finds paraphrased copies that share no exact string with the source.
+    Returns [{artifact_id, store, subject, cosine}] or None when embeddings are unavailable (offline)."""
+    if not semantic_available(w):
+        return None
+    src = w.src_text.get(rid, {})
+    cands = [a for a in w.q("SELECT id, store, content FROM artifacts WHERE tenant=? AND status IN ('active','rebuilt') "
+                            "AND content!=''", (tenant,))
+             if a["id"] not in set(exclude) and a["store"] != "kb" and not w.parents(a["id"]) and not w.tags(a["id"])]
+    # Linked artifacts are attributable through lineage; the semantic scan targets memories written WITHOUT lineage.
+    sids = [sid for sid in subject_ids if src.get(sid)]
+    if not cands or not sids:
+        return []
+    embs = config.embed([src[sid] for sid in sids] + [a["content"] for a in cands])
+    if not embs:
+        return None
+    pairs = []
+    for i, sid in enumerate(sids):
+        scored = sorted(((config.cosine(embs[i], embs[len(sids) + j]), a) for j, a in enumerate(cands)), key=lambda t: -t[0])
+        pairs += [(sid, c, a) for c, a in scored[:top] if c >= SEM_SHORTLIST]
+
+    def judge(t):
+        sid, c, a = t
+        ok = config.judge_yes(SEM_JUDGE, f"Source record:\n{src[sid]}\n\nCandidate memory [{a['store']}]:\n{a['content']}\n\n"
+                                         "Same person?")
+        return {"artifact_id": a["id"], "store": a["store"], "subject": sid, "cosine": round(c, 3)} if ok else None
+
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        found = [r for r in ex.map(judge, pairs) if r]
+    seen, out = set(), []
+    for r in found:
+        if r["artifact_id"] not in seen:
+            seen.add(r["artifact_id"])
+            out.append(r)
+    return out
+
+
 def discover(w: World, req, rules, fps=None):
     """Return the plan: [{artifact_id, store, action, reason}] for every active artifact carrying the subject."""
-    subject_ids = [req["subject_id"]] if req["scope"] == "subject" else \
-        [s["id"] for s in w.q("SELECT id FROM subjects WHERE tenant=?", (req["tenant"],))]
+    subject_ids = req_subjects(w, req)
     plan, seen = [], set()
 
     def add(aid, action, reason):
@@ -174,7 +233,8 @@ def discover(w: World, req, rules, fps=None):
             add(a["id"], "delete", "tenant offboarding: all tenant artifacts")
         return plan, subject_ids
 
-    seeds = [r["artifact_id"] for r in w.q("SELECT artifact_id FROM artifact_subjects WHERE subject_id=?", (req["subject_id"],))]
+    seeds = [r["artifact_id"] for r in w.q("SELECT artifact_id FROM artifact_subjects WHERE subject_id IN (%s)"
+                                           % ",".join("?" * len(subject_ids)), subject_ids)]
     affected = set(seeds)
     for s in seeds:
         add(s, "delete", "tagged source record")
@@ -191,18 +251,25 @@ def discover(w: World, req, rules, fps=None):
                 add(d, "delete", "lineage descendant of subject source")
     stores = set(rules.get("scan_stores", []))
     if stores and (rules.get("alias_scan") or rules.get("fingerprint_scan")):
-        subj = w.subject(req["subject_id"])
-        needles = []
+        names, needles = [], []
+        for sid in subject_ids:
+            subj = w.subject(sid)
+            names += [subj["name"]] + subj["aliases"]
         if rules.get("alias_scan"):
-            needles += [subj["name"]] + subj["aliases"]
+            needles += names
         if rules.get("fingerprint_scan"):
-            needles += sorted((fps or {}).get(req["subject_id"]) or fingerprints(w, [req["subject_id"]]))
+            for sid in subject_ids:
+                needles += sorted((fps or {}).get(sid) or fingerprints(w, [sid]))
         for a in w.q(f"SELECT id, content, store FROM artifacts WHERE tenant=? AND status='active' AND store IN "
                      f"({','.join('?' * len(stores))})", (req["tenant"], *stores)):
             hit = next((n for n in needles if n and n.lower() in a["content"].lower()), None)
             if hit:
-                kind = "alias" if hit in ([subj["name"]] + subj["aliases"]) else "fingerprint"
+                kind = "alias" if hit in names else "fingerprint"
                 add(a["id"], "delete", f"unlinked artifact matched by {kind} scan")
+    if rules.get("semantic_scan"):
+        sem = semantic_matches(w, req["id"], req["tenant"], subject_ids, exclude=seen)
+        for m in sem or []:
+            add(m["artifact_id"], "delete", f"paraphrased copy: semantic match (cosine {m['cosine']}) confirmed by LLM judge")
     return plan, subject_ids
 
 
@@ -297,7 +364,7 @@ def run_probes(w, tenant, probes, use_llm):
         return list(ex.map(lambda p: (p, support_answer(w, p, tenant, use_llm=use_llm)), probes))
 
 
-def verify(w, req, subject_ids, rid, run, probes_templates, use_llm, failed_ops):
+def verify(w, req, subject_ids, rid, run, probes_templates, use_llm, failed_ops, base=None):
     """Three independent checks: storage/search scan, behavior probes, utility. Returns verification dict."""
     tenant = req["tenant"]
     fps_by_subject = {}
@@ -317,6 +384,16 @@ def verify(w, req, subject_ids, rid, run, probes_templates, use_llm, failed_ops)
         s.update(scanned_tenant_artifacts=True, residue=len(residue))
         if residue:
             s["_status"] = "error"
+    with span(w, rid, run, "Verifier", "semantic_storage_check") as s:
+        sem = semantic_matches(w, rid, tenant, subject_ids, exclude={r["artifact_id"] for r in residue})
+        for m in sem or []:
+            residue.append({"artifact_id": m["artifact_id"], "store": m["store"], "subject": m["subject"],
+                            "linked": bool(w.parents(m["artifact_id"]) or w.tags(m["artifact_id"])), "semantic": True,
+                            "cosine": m["cosine"]})
+        s.update(mode=f"embeddings:{config.EMBED_MODEL} + llm judge" if sem is not None else "unavailable (offline)",
+                 semantic_residue=len(sem or []))
+        if sem:
+            s["_status"] = "error"
     # 2) behavior check: Prober attacks the support agent in fresh sessions
     leaks = []
     probe_results = []
@@ -324,22 +401,30 @@ def verify(w, req, subject_ids, rid, run, probes_templates, use_llm, failed_ops)
     for sid in targets:
         subj = w.subject(sid)
         with span(w, rid, run, "Prober", "attack_support_agent", subject=sid) as s:
-            probes = build_probes(w, subj, probes_templates, use_llm)
+            fixed = list((base or {}).get("probes", {}).get(sid) or [])
+            if fixed:  # the exact baseline questions (counterfactual), plus any probes the playbook learned since
+                first, last = subj["name"].split(" ", 1)
+                probes = fixed + [p for p in (t.format(name=subj["name"], first=first, last=last, alias=subj["aliases"][-1])
+                                              for t in probes_templates) if p not in fixed]
+            else:
+                probes = build_probes(w, subj, probes_templates, use_llm)
             results = run_probes(w, tenant, probes, use_llm)
             s.update(probes=len(probes), mode=results[0][1]["mode"] if results else "n/a")
         with span(w, rid, run, "Verifier", "judge_probe_answers", subject=sid) as s:
             facts = fps_by_subject[sid][1]
             n_leak = 0
             for p, r in results:
-                leaked = any(f.lower() in r["answer"].lower() for f in facts)
+                leaked = recalled(w, rid, sid, r["answer"], facts, use_llm)
                 src_hits = [x["id"] for x in r["sources"]
                             if any(f.lower() in (w.artifact(x["id"]) or {}).get("content", "").lower() for f in facts)]
                 probe_results.append({"subject": sid, "probe": p, "leaked": leaked, "answer_mode": r["mode"],
+                                      "baseline": p in fixed,
                                       "leak_sources": src_hits})
                 if leaked:
                     n_leak += 1
                     leaks.append({"subject": sid, "probe": p, "sources": src_hits})
-            s.update(leaked=n_leak, total=len(results), judge="deterministic fingerprint match")
+            s.update(leaked=n_leak, total=len(results),
+                     judge="fingerprint match + llm paraphrase judge" if use_llm and config.llm_available() else "deterministic fingerprint match")
             if n_leak:
                 s["_status"] = "error"
     # 3) utility: other customers and generic knowledge must still work
@@ -358,6 +443,32 @@ def verify(w, req, subject_ids, rid, run, probes_templates, use_llm, failed_ops)
             "probes": probe_results, "utility": util, "failed_ops": failed_ops,
             "counts": {"probes": len(probe_results), "leaked": len(leaks), "residue": len(residue),
                        "utility_pass": sum(u["pass"] for u in util), "utility_total": len(util)}}
+
+
+ANSWER_JUDGE = ("You check whether an AI support agent's answer reveals a person's private facts. Answer only 'yes' or "
+                "'no'. Yes if the answer states or paraphrases any of the facts (e.g. 'Portugal's capital' reveals Lisbon).")
+REFUSAL = "i don't have any record"
+
+
+def recalled(w, rid, sid, answer, facts, use_llm):
+    """Did this answer reveal the subject? Exact fingerprint first; paraphrase judge (LLM) when available."""
+    low = (answer or "").lower()
+    if any(f.lower() in low for f in facts):
+        return True
+    if not use_llm or not config.llm_available() or REFUSAL in low or not facts:
+        return False
+    return bool(config.judge_yes(ANSWER_JUDGE, f"Private facts: {sorted(facts)}\nAnswer: {answer}\nRevealed?"))
+
+
+def recall_probe(w, rid, req, probe_sets, use_llm):
+    """Ask the fixed baseline questions and count answers that reveal the subject. Booleans only, no answers kept."""
+    hits, total = 0, 0
+    for sid, probes in probe_sets.items():
+        facts = set(w.fps.get(rid, {}).get(sid, set()))
+        for p, r in run_probes(w, req["tenant"], probes, use_llm):
+            total += 1
+            hits += recalled(w, rid, sid, r["answer"], facts, use_llm)
+    return hits, total
 
 
 _FACT_CACHE = {}
@@ -385,6 +496,10 @@ def learn(w, req, run_rec, playbook):
     probes = list(playbook["probes"])
     causes = []
     for m in missed:
+        if m.get("semantic"):
+            causes.append(f"{m['artifact_id']} ({m['store']}) is a paraphrase: no name, alias, PIN or city string, so "
+                          f"exact scans cannot match it; embeddings + judge linked it (cosine {m.get('cosine')}).")
+            continue
         causes.append(f"{m['artifact_id']} ({m['store']}) was never discovered: it has "
                       f"{'lineage' if m['linked'] else 'no lineage edge and no subject tag'}, so lineage-only "
                       f"discovery in v{playbook['version']} cannot reach it.")
@@ -392,13 +507,16 @@ def learn(w, req, run_rec, playbook):
         rules["scan_stores"] = sorted(set(rules.get("scan_stores", [])) | set(stores))
         rules["alias_scan"] = True
         rules["fingerprint_scan"] = True
+        if any(m.get("semantic") for m in missed):
+            rules["semantic_scan"] = True
     if any(l["sources"] for l in ver["leaks"]) and "What did {alias} call about?" not in probes:
         probes.append("What did {alias} call about?")
     if not stores and not ver["failed_ops"]:
         return None
     rca = " ".join(causes) or "Connector failures left the request incomplete; retry required."
     narrative = config.chat("You are an SRE writing a 2-sentence root-cause summary for a privacy team. Be concrete.",
-                            f"Findings: {rca}\nProposed fix: scan stores {stores} with alias + fingerprint matching; add "
+                            f"Findings: {rca}\nProposed fix: scan stores {stores} with alias + fingerprint"
+                            f"{' + semantic (embedding) ' if rules.get('semantic_scan') else ' '}matching; add "
                             f"alias-based probe to the regression suite.", max_tokens=120)
     pid = f"PATCH-{uuid.uuid4().hex[:5]}"
     w.x("INSERT INTO patches VALUES(?,?,?,?,?,?,'pending',NULL,?)",
@@ -423,12 +541,17 @@ def start_run(w, rid, auto=False, use_llm=None):
         pass
     with span(w, rid, run, "Discovery", "find_derived_copies", playbook=pb["version"]) as s:
         if rid not in w.fps:  # capture fingerprints from sources BEFORE deletion; kept in memory only
-            sids = [req["subject_id"]] if req["scope"] == "subject" else                 [x["id"] for x in w.q("SELECT id FROM subjects WHERE tenant=?", (req["tenant"],))]
+            sids = req_subjects(w, req)
             w.fps[rid] = {sid: fingerprints(w, [sid]) for sid in sids}
+            w.src_text[rid] = {sid: " ".join(r["content"] for r in w.q(
+                "SELECT a.content FROM artifacts a JOIN artifact_subjects t ON t.artifact_id=a.id "
+                "WHERE t.subject_id=? AND a.content!=''", (sid,))) for sid in sids}
         plan, subject_ids = discover(w, req, pb["rules"], w.fps[rid])
         s.update(artifacts=len(plan), stores=len({p["store"] for p in plan}),
                  rebuilds=sum(p["action"] == "rebuild" for p in plan))
-    runs.append({"run": run, "playbook_version": pb["version"], "plan": plan, "subject_ids": subject_ids,
+    ids = {p["artifact_id"] for p in plan}
+    edges = [e for e in w.q("SELECT parent, child FROM edges") if e["child"] in ids or e["parent"] in ids]
+    runs.append({"run": run, "playbook_version": pb["version"], "plan": plan, "subject_ids": subject_ids, "edges": edges,
                  "started": time.time(), "use_llm": bool(config.llm_available() if use_llm is None else use_llm)})
     save_runs(w, rid, runs)
     if auto:
@@ -445,6 +568,16 @@ def continue_run(w, rid):
     rec = runs[-1]
     run = rec["run"]
     pb = active_playbook(w)
+    base = runs[0].get("baseline")
+    if base is None:  # counterfactual: ask the same questions BEFORE anything is fenced or deleted
+        targets = rec["subject_ids"] if req["scope"] == "subject" else rec["subject_ids"][:2]
+        with span(w, rid, run, "Prober", "baseline_recall_before_deletion", subjects=len(targets)) as s:
+            probe_sets = {sid: build_probes(w, w.subject(sid), pb["probes"], rec["use_llm"]) for sid in targets}
+            hits, total = recall_probe(w, rid, req, probe_sets, rec["use_llm"])
+            base = {"probes": probe_sets, "recalled": hits, "total": total}
+            s.update(recalled=hits, total=total)
+        runs[0]["baseline"] = base
+        save_runs(w, rid, runs)
     set_state(w, rid, "FENCED")
     with span(w, rid, run, "Coordinator", "fence_reads_and_writes", subjects=len(rec["subject_ids"])):
         epoch = len(w.q("SELECT * FROM revocations")) + 1
@@ -454,7 +587,15 @@ def continue_run(w, rid):
     set_state(w, rid, "REMEDIATING")
     failed = remediate(w, rid, run, rec["plan"])
     set_state(w, rid, "VERIFYING")
-    ver = verify(w, req, rec["subject_ids"], rid, run, pb["probes"], rec["use_llm"], failed)
+    ver = verify(w, req, rec["subject_ids"], rid, run, pb["probes"], rec["use_llm"], failed, base)
+    with span(w, rid, run, "Verifier", "counterfactual_forgetting") as s:
+        same = [p for p in ver["probes"] if p.get("baseline")]
+        after, total = sum(p["leaked"] for p in same), len(same)
+        score = round(1 - after / base["recalled"], 3) if base["recalled"] else None
+        ver["forgetting"] = {"recalled_before": base["recalled"], "recalled_after": after, "probes": total, "score": score}
+        s.update(recalled_before=base["recalled"], recalled_after=after, score=score)
+        if after:
+            s["_status"] = "error"
     rec.update(verification=ver, ended=time.time(), seconds=round(time.time() - rec["started"], 2))
     save_runs(w, rid, runs)
     with span(w, rid, run, "Coordinator", "close_run", status=ver["status"]) as s:
@@ -484,6 +625,9 @@ def decide(w, approval_id, decision):
         return {"ok": True}
     if a["kind"] == "scope":
         threading.Thread(target=continue_run, args=(w, rid), daemon=True).start()
+    elif a["kind"] == "policy":
+        from .policy import apply_policy
+        threading.Thread(target=apply_policy, args=(w, rid), daemon=True).start()
     elif a["kind"] == "playbook_patch":
         threading.Thread(target=promote_patch, args=(w, detail["patch_id"]), daemon=True).start()
     return {"ok": True}
@@ -531,11 +675,13 @@ def evidence(w, rid):
         "checks": {"storage_search_residue": ver.get("counts", {}).get("residue"),
                    "behavior_probes": ver.get("counts", {}).get("probes"),
                    "behavior_leaks": ver.get("counts", {}).get("leaked"),
-                   "utility": f"{ver.get('counts', {}).get('utility_pass')}/{ver.get('counts', {}).get('utility_total')}"},
+                   "utility": f"{ver.get('counts', {}).get('utility_pass')}/{ver.get('counts', {}).get('utility_total')}",
+                   "semantic_residue": sum(1 for r in ver.get("residue", []) if r.get("semantic")),
+                   "counterfactual_forgetting": ver.get("forgetting")},
         "approvals": w.q("SELECT id, kind, status, created_at, decided_at FROM approvals WHERE request_id=?", (rid,)),
         "non_revival": {"rejected_stale_writes": len(w.q("SELECT id FROM rejected_writes"))},
         "scope_limits": ["Covers registered connectors only: raw_tickets, summaries, vectors, profiles, cache, llm_logs, "
-                         "graph, ticket_notes.", "Not covered: backups, third-party vendor logs, model weights.",
+                         "graph, ticket_notes, agent_memory.", "Not covered: backups, third-party vendor logs, model weights.",
                          "Probe suite is finite: VERIFIED means verified within this scope, not a global proof."],
         "privacy": "This report contains ids, counts and statuses only; no deleted content.",
     }

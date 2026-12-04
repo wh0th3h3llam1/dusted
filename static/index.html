@@ -1,97 +1,64 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Dusted · Erasure verification for AI agent memory</title>
-<link rel="stylesheet" href="/static/style.css" />
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dusted · Make AI agents forget, and prove it</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <header class="top">
   <div class="brand">
-    <span class="mark" aria-hidden="true"></span>
-    <div><h1>Dusted</h1><p>Deleted isn't gone. Dusted is.</p></div>
+    <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="#0F172A"/>
+      <circle cx="9" cy="14" r="3" fill="#fff"/><circle cx="15.5" cy="11" r="2" fill="#fff" opacity=".75"/><circle cx="20" cy="15" r="1.5" fill="#fff" opacity=".5"/><circle cx="23" cy="10.5" r="1" fill="#fff" opacity=".3"/></svg>
+    <b>Dusted</b><span class="ws">Northwind · AI support memory</span>
   </div>
-  <div class="badges" id="badges"></div>
-  <div class="actions">
-    <label class="fail"><span>Inject connector failure</span>
-      <select id="failSel" aria-label="Inject connector failure">
-        <option value="">off</option><option value="graph">graph</option><option value="vectors">vectors</option><option value="cache">cache</option>
-      </select></label>
-    <button id="resetBtn" class="ghost">Reset demo</button>
+  <nav class="nav" role="tablist" aria-label="Views">
+    <button role="tab" aria-selected="true" data-view="work">Workspace</button>
+    <button role="tab" aria-selected="false" data-view="trace">Agent trace</button>
+    <button role="tab" aria-selected="false" data-view="bench">Benchmark</button>
+  </nav>
+  <div class="right">
+    <div class="island" id="island" aria-live="polite"><span class="pulse"></span><span id="islandText">Ready</span></div>
+    <span class="chip" id="modelChip">…</span>
+    <button class="btn ghost sm" id="reset" title="Reset the synthetic demo data">Reset</button>
   </div>
 </header>
 
-<main class="grid">
-  <section class="col">
-    <div class="panel">
-      <h2>Triggers <span class="tag">simulated sources</span></h2>
-      <div id="fixtures"></div>
-    </div>
-    <div class="panel">
-      <h2>Today's approach</h2>
-      <p class="muted">Delete the source record by user id, close the ticket.</p>
-      <div class="row">
-        <select id="rawSubj" aria-label="Subject for ordinary deletion"></select>
-        <button id="rawBtn">Ordinary delete</button>
+<main class="view on" id="v-work">
+  <div class="work">
+    <section class="chat" aria-label="Chat with Dusted">
+      <div class="chat-head"><h2>Ask Dusted</h2><p>Erase a person, or apply a new rule to everyone it covers.</p></div>
+      <div class="msgs" id="msgs"></div>
+      <div class="composer">
+        <div class="sugg" id="sugg">
+          <button>Delete Alice Morgan</button>
+          <button>New law: we can't store ages of anyone living in California. Delete them.</button>
+          <button>Forget everything about dana.okafor@acme.example</button>
+          <button>What does the agent know about Eli Brandt?</button>
+          <button>Minors rule: erase all data of customers under 18</button>
+        </div>
+        <form class="box" id="form"><textarea id="input" rows="1" placeholder="e.g. Delete Alice Morgan" aria-label="Message"></textarea>
+          <button class="btn primary sm" type="submit">Send</button></form>
       </div>
-      <div id="rawOut" class="out muted"></div>
-    </div>
-    <div class="panel">
-      <h2>Ask the support agent</h2>
-      <div class="row">
-        <select id="askTenant" aria-label="Tenant"><option value="acme">acme</option><option value="globex">globex</option></select>
-        <label class="chk"><input type="checkbox" id="askLlm" checked /> LLM</label>
-      </div>
-      <input id="askQ" value="What is Alice Morgan's support PIN?" aria-label="Question" />
-      <div class="chips" id="askChips"></div>
-      <button id="askBtn">Ask in a fresh session</button>
-      <div id="askOut" class="out"></div>
-    </div>
-    <div class="panel">
-      <h2>Non-revival</h2>
-      <p class="muted">A stale re-ingest job tries to republish memory from a source.</p>
-      <div class="row"><select id="staleSubj" aria-label="Subject for stale write"></select><button id="staleBtn">Run stale job</button></div>
-      <div id="staleOut" class="out muted"></div>
-    </div>
-  </section>
-
-  <section class="col wide">
-    <div class="panel">
-      <h2>Requests</h2>
-      <div id="reqList" class="reqlist"><p class="muted">No requests yet. Send a trigger.</p></div>
-    </div>
-    <div class="panel" id="detailPanel" hidden>
-      <div class="dhead" id="dhead"></div>
-      <ol class="pipe" id="pipe"></ol>
-      <canvas id="snap" width="900" height="260" aria-label="Artifacts of this request; deleted copies turn to dust, surviving copies glow as embers"></canvas>
-      <div class="legend"><span class="lg alive">active</span><span class="lg gone">dusted</span><span class="lg ember">survived (residue)</span><span class="lg rebuilt">rebuilt from others</span></div>
-      <div id="verify"></div>
-      <div id="learn"></div>
-    </div>
-  </section>
-
-  <section class="col">
-    <div class="panel">
-      <h2>Human approvals <span id="apCount" class="tag"></span></h2>
-      <div id="approvals"><p class="muted">Nothing waiting.</p></div>
-    </div>
-    <div class="panel">
-      <h2>Trace</h2>
-      <div id="trace" class="trace"><p class="muted">Select a request.</p></div>
-    </div>
-    <div class="panel">
-      <h2>Evals <span class="tag" id="evalMode"></span></h2>
-      <button id="evalBtn">Run benchmark</button>
-      <div id="evalOut"></div>
-    </div>
-    <div class="panel">
-      <h2>Metrics</h2>
-      <div id="metrics" class="metrics"></div>
-    </div>
-  </section>
+    </section>
+    <section class="case" id="case" aria-live="polite"></section>
+  </div>
 </main>
-<script src="/static/snap.js"></script>
+
+<main class="view" id="v-trace">
+  <div class="trace">
+    <section class="panel lanes" id="lanes"></section>
+    <aside class="panel insp" id="insp"><h3>Select a step</h3><p class="lede">Click any bar to see what the agent received, decided and produced.</p></aside>
+  </div>
+</main>
+
+<main class="view" id="v-bench"><div class="bench" id="bench"></div></main>
+
+<div class="tip" id="tip"></div>
+<script src="/static/map.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

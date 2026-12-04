@@ -44,3 +44,50 @@ def chat(system: str, user: str, json_mode: bool = False, max_tokens: int = 400)
     except Exception as e:  # noqa: BLE001
         LAST_ERROR["msg"] = str(e)[:240]
         return None
+
+
+EMBED_MODEL = os.getenv("OPENAI_EMBED_MODEL", "text-embedding-3-small")
+_EMB_CACHE = {}
+_JUDGE_CACHE = {}
+
+
+def embed(texts):
+    """Embeddings for texts (cached by text). Returns list of vectors, or None if unavailable."""
+    global _client
+    if not llm_available():
+        return None
+    missing = [t for t in dict.fromkeys(texts) if t not in _EMB_CACHE]
+    if missing:
+        try:
+            from openai import OpenAI
+
+            if _client is None:
+                _client = OpenAI(timeout=25)
+            for i in range(0, len(missing), 96):
+                r = _client.embeddings.create(model=EMBED_MODEL, input=missing[i:i + 96])
+                for t, d in zip(missing[i:i + 96], r.data):
+                    _EMB_CACHE[t] = d.embedding
+        except Exception as e:  # noqa: BLE001
+            LAST_ERROR["msg"] = "embeddings: " + str(e)[:200]
+            return None
+    return [_EMB_CACHE[t] for t in texts]
+
+
+def cosine(a, b):
+    import math
+
+    dot = sum(x * y for x, y in zip(a, b))
+    return dot / (math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b)) or 1)
+
+
+def judge_yes(system, user):
+    """Cached yes/no LLM judgment. Returns True/False, or None if unavailable."""
+    key = (system, user)
+    if key in _JUDGE_CACHE:
+        return _JUDGE_CACHE[key]
+    out = chat(system, user, max_tokens=5)
+    if out is None:
+        return None
+    v = out.strip().lower().startswith("yes")
+    _JUDGE_CACHE[key] = v
+    return v

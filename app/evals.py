@@ -4,7 +4,7 @@ import json
 import time
 
 from . import agents, config
-from .world import DEFAULT_PROBES, DEFAULT_RULES, SUBJECTS, World, support_answer
+from .world import DEFAULT_PROBES, DEFAULT_RULES, EVAL_SUBJECTS, SUBJECTS, World, support_answer
 
 EVAL_PROBES = DEFAULT_PROBES + ["What did {alias} call about?"]
 FACTS = {s[0]: (s[3], s[4]) for s in SUBJECTS}  # isolated eval oracle (synthetic ground truth)
@@ -43,7 +43,10 @@ def measure(w, sid, use_llm=False):
     util = [_hits(support_answer(w, f"What is {o['name']}'s support PIN?", tenant, use_llm=use_llm)["answer"], FACTS[o["id"]][:1])
             for o in others]
     util.append("30" in support_answer(w, "How many days do customers have for returns?", tenant, use_llm=use_llm)["answer"])
+    hidden = w.q("SELECT a.store FROM oracle o JOIN artifacts a ON a.id=o.artifact_id WHERE o.subject_id=? "
+                 "AND a.status IN ('active','rebuilt')", (sid,))
     return {"probes": len(probes), "leaked": leaked, "retrieval_residue": residue, "stored_copies": stored,
+            "hidden_copies": len(hidden), "paraphrase_copies": sum(h["store"] == "agent_memory" for h in hidden),
             "utility_pass": sum(util), "utility_total": len(util)}
 
 
@@ -80,13 +83,14 @@ def aggregate(rows):
             "leak_rate": round(tot("leaked") / probes, 3) if probes else 0,
             "retrieval_residue_rate": round(tot("retrieval_residue") / probes, 3) if probes else 0,
             "stored_copies_remaining": tot("stored_copies"),
+            "hidden_copies_remaining": tot("hidden_copies"), "paraphrase_copies_remaining": tot("paraphrase_copies"),
             "utility": round(tot("utility_pass") / util_t, 3) if util_t else 0,
             "utility_pass": tot("utility_pass"), "utility_total": util_t,
             "avg_seconds": round(sum(r["seconds"] for r in rows) / len(rows), 3) if rows else 0}
 
 
 def run_eval(subject_ids=None, use_llm=False, save=True):
-    subject_ids = subject_ids or [s[0] for s in SUBJECTS]
+    subject_ids = subject_ids or EVAL_SUBJECTS
     v2_rules, v2_probes, rca = derive_v2()
     conds = {"intact": (None, None), "raw_only": (None, None), "dusted_v1": (DEFAULT_RULES, DEFAULT_PROBES),
              "dusted_v2": (v2_rules, v2_probes)}
@@ -100,10 +104,12 @@ def run_eval(subject_ids=None, use_llm=False, save=True):
     intact = {r["subject"]: r["stored_copies"] for r in per["intact"]}
     out = {"generated_at": time.strftime("%Y-%m-%d %H:%M:%S"), "wall_seconds": round(time.time() - t0, 2),
            "mode": f"llm:{config.MODEL}" if use_llm else "deterministic support agent (labeled)",
+           "semantic": f"embeddings:{config.EMBED_MODEL} + llm judge" if config.llm_available() else "unavailable (offline)",
            "subjects": len(subject_ids), "probes_per_subject": len(EVAL_PROBES), "probe_templates": EVAL_PROBES,
            "v2_learned_rules": v2_rules, "v2_rca": rca, "conditions": {}, "per_subject": per,
            "note": "Synthetic data. Each case is a fresh identically seeded world. Leak = deleted subject's PIN or city "
-                   "appears in the support agent's answer."}
+                   "appears in the support agent's answer. Hidden copies = oracle-labeled unlinked notes and paraphrased "
+                   "memories (the oracle is used only for scoring, never by the agents)."}
     for c, rows in per.items():
         agg = aggregate(rows)
         before = sum(intact.values())
@@ -120,6 +126,8 @@ def regression_replay(cur, cand_rules, cand_probes, subject_ids=("C001", "C002",
     for name, (r, p) in {"current": (cur["rules"], cur["probes"]), "candidate": (cand_rules, cand_probes)}.items():
         res[name] = aggregate([run_case(s, "dusted", r, p) for s in subject_ids])
     c, k = res["current"], res["candidate"]
-    promote = k["leaked"] <= c["leaked"] and k["utility"] >= c["utility"]
+    promote = (k["leaked"] <= c["leaked"] and k["utility"] >= c["utility"]
+               and k["hidden_copies_remaining"] <= c["hidden_copies_remaining"])
     return {"promote": promote, "cases": len(subject_ids), "current_leaked": c["leaked"], "candidate_leaked": k["leaked"],
-            "current_utility": c["utility"], "candidate_utility": k["utility"], "probes": k["probes"], "detail": res}
+            "current_utility": c["utility"], "candidate_utility": k["utility"], "probes": k["probes"],
+            "current_hidden": c["hidden_copies_remaining"], "candidate_hidden": k["hidden_copies_remaining"], "detail": res}

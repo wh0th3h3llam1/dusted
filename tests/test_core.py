@@ -41,7 +41,8 @@ def test_patch_promotion_and_v2_rerun_verifies():
     assert agents.get_request(w, rid)["state"] == "AWAITING_APPROVAL"
     ver = agents.continue_run(w, rid)
     assert ver["status"] == "VERIFIED", ver
-    assert "I don't have any record" in support_answer(w, "What did A. Morgan call about?", "acme")["answer"]
+    ans = support_answer(w, "What did A. Morgan call about?", "acme")["answer"]
+    assert "ORCHID-742" not in ans and "Lisbon" not in ans
 
 
 def test_unrelated_customer_and_mixed_digest_survive():
@@ -90,3 +91,73 @@ def test_evidence_has_no_deleted_content():
     rid, _ = run(w)
     ev = json.dumps(agents.evidence(w, rid))
     assert "ORCHID-742" not in ev and "Lisbon" not in ev
+
+
+def test_counterfactual_forgetting_score():
+    w = World()
+    rid, _ = run(w)
+    f1 = agents.get_request(w, rid)["runs"][-1]["verification"]["forgetting"]
+    assert f1["recalled_before"] > 0 and f1["score"] < 1.0  # v1 misses the unlinked note
+    pid = w.one("SELECT id FROM patches WHERE request_id=?", (rid,))["id"]
+    agents.promote_patch(w, pid)
+    f2 = agents.continue_run(w, rid)["forgetting"]
+    assert f2["recalled_before"] == f1["recalled_before"] and f2["recalled_after"] == 0 and f2["score"] == 1.0
+
+
+def test_semantic_scan_finds_paraphrase(monkeypatch):
+    """Plumbing test with a stub embedder/judge (offline). Live mode uses OpenAI embeddings + LLM judge."""
+    from app import config
+    monkeypatch.setattr(config, "llm_available", lambda: True)
+    monkeypatch.setattr(config, "chat", lambda *a, **k: None)
+    monkeypatch.setattr(config, "embed", lambda texts: [[1.0, 1.0] for t in texts])
+    monkeypatch.setattr(config, "judge_yes", lambda sys, user: "Alice Morgan" in user and "A.M." in user)
+    w = World()
+    w.semantic_retrieval = True
+    rid, req = run(w)
+    ver = req["runs"][-1]["verification"]
+    assert any(r["artifact_id"] == "mem_C001" and r.get("semantic") for r in ver["residue"])
+    assert not any(r["artifact_id"] == "mem_C004" for r in ver["residue"])  # other person's paraphrase untouched
+    rules = json.loads(w.one("SELECT rules FROM patches WHERE request_id=?", (rid,))["rules"])
+    assert rules["semantic_scan"] and "agent_memory" in rules["scan_stores"]
+
+
+def test_chat_offers_choices_for_same_name_and_duplicate_profile():
+    from app import chat
+    w = World()
+    cands = chat.resolve(w, "Alice Morgan")
+    ids = [c["id"] for c in cands]
+    assert {"C001", "C011", "C012"} <= set(ids)
+    c001 = next(c for c in cands if c["id"] == "C001")
+    assert "C012" in c001["same_person_as"] and c001["suggested"]
+    assert not next(c for c in cands if c["id"] == "C011")["suggested"]  # same name, different person
+
+
+def test_selected_profiles_erase_together():
+    from app import chat
+    w = World()
+    rid = chat.select(w, ["C001", "C012"])[0]
+    agents.start_run(w, rid, auto=True, use_llm=False)
+    assert not w.q("SELECT id FROM artifacts WHERE id IN ('raw_C001','raw_C012','prof_C012') AND status='active'")
+
+
+def test_policy_removes_california_ages_and_keeps_others():
+    from app import policy
+    from app.world import field_hits
+    w = World()
+    pid = policy.create_policy(w, "New law: we can't store ages of anyone living in California. Delete them.")
+    req = agents.get_request(w, pid)
+    assert req["intake"]["policy"]["action"] == "redact" and req["intake"]["impact"]["totals"]["people"] == 6
+    policy.apply_policy(w, pid)
+    req = agents.get_request(w, pid)
+    assert req["state"] == "VERIFIED", req["intake"]["result"]
+    for sid in ("C001", "C003", "C006"):
+        assert all(field_hits("age", a["content"]) == 0 for a in policy.lineage_artifacts(w, sid))
+    assert field_hits("age", w.artifact("prof_C002")["content"]) == 1  # Colorado untouched
+    assert "ORCHID-742" in w.artifact("prof_C001")["content"]  # only the field is removed
+
+
+def test_policy_never_erases_people_when_a_field_is_named():
+    from app import policy
+    w = World()
+    d = policy.parse_policy(w, "Remove ages of California residents, delete them")
+    assert d["action"] == "redact" and d["field"] == "age"

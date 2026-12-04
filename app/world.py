@@ -12,7 +12,10 @@ from sklearn.metrics.pairwise import linear_kernel
 from . import config
 
 SCHEMA = """
-CREATE TABLE subjects(id TEXT PRIMARY KEY, tenant TEXT, name TEXT, email TEXT, aliases TEXT);
+CREATE TABLE subjects(id TEXT PRIMARY KEY, tenant TEXT, name TEXT, email TEXT, aliases TEXT, age INTEGER, home TEXT,
+  region TEXT, country TEXT);
+CREATE TABLE policies(id TEXT PRIMARY KEY, text TEXT, field TEXT, filter TEXT, subject_ids TEXT, action TEXT,
+  status TEXT, created_at REAL);
 CREATE TABLE artifacts(id TEXT PRIMARY KEY, tenant TEXT, store TEXT, content TEXT, status TEXT,
   version INTEGER DEFAULT 1, created_at REAL, updated_at REAL);
 CREATE TABLE artifact_subjects(artifact_id TEXT, subject_id TEXT);
@@ -30,6 +33,7 @@ CREATE TABLE spans(id INTEGER PRIMARY KEY AUTOINCREMENT, trace_id TEXT, run INTE
   start REAL, end REAL, status TEXT, attrs TEXT);
 CREATE TABLE playbooks(version INTEGER PRIMARY KEY, rules TEXT, probes TEXT, status TEXT, note TEXT,
   created_at REAL);
+CREATE TABLE oracle(artifact_id TEXT, subject_id TEXT);
 CREATE TABLE patches(id TEXT PRIMARY KEY, request_id TEXT, from_version INTEGER, rules TEXT, probes TEXT,
   rca TEXT, status TEXT, regression TEXT, created_at REAL);
 """
@@ -47,10 +51,54 @@ SUBJECTS = [
     ("C008", "acme", "Hana Sato", "DELTA-554", "Prague", "H. Sato"),
     ("C009", "globex", "Ivan Petrov", "SIERRA-903", "Lima", None),
     ("C010", "acme", "Jade Moreno", "LARCH-337", "Seville", None),
+    # Same name, different person, different tenant: the chat must ask which one.
+    ("C011", "globex", "Alice Morgan", "BIRCH-907", "Dublin", None),
+    # Duplicate profile of C001 (same email, nickname): identity resolution should suggest including it.
+    ("C012", "acme", "Ali Morgan", "HERON-210", "Porto", None),
 ]
+EVAL_SUBJECTS = [s[0] for s in SUBJECTS[:10]]
+# age, home city, state/region, country  (synthetic)
+PROFILE = {
+    "C001": (34, "Oakland", "California", "USA"), "C002": (41, "Boulder", "Colorado", "USA"),
+    "C003": (29, "San Jose", "California", "USA"), "C004": (52, "Houston", "Texas", "USA"),
+    "C005": (47, "Ottawa", "Ontario", "Canada"), "C006": (16, "Los Angeles", "California", "USA"),
+    "C007": (38, "Seattle", "Washington", "USA"), "C008": (27, "San Diego", "California", "USA"),
+    "C009": (45, "Berlin", "Berlin", "Germany"), "C010": (17, "Madrid", "Madrid", "Spain"),
+    "C011": (61, "San Francisco", "California", "USA"), "C012": (34, "Oakland", "California", "USA"),
+}
+EMAIL_OVERRIDE = {"C012": "alice.morgan@acme.example"}
+CRM_DUPLICATES = {"C012"}  # duplicate profiles: a ticket, a CRM profile and a prompt log, no derived agent memory
+
+# Field registry for policy-driven redaction: regexes over every store's text format.
+FIELDS = {
+    "age": {"label": "Age", "patterns": [(r"(?i)\b(age\s*[:=]?\s*)(\d{1,3})\b", r"\1[redacted]"),
+                                         (r"(-\[AGE\]->\()(\d{1,3})(\))", r"\1[redacted]\3")]},
+    "home": {"label": "Home location", "patterns": [(r"(?i)(home\s*[:=]\s*)([^.;]+)", r"\1[redacted]"),
+                                                     (r"(lives in )([^;]+)", r"\1[redacted]"),
+                                                     (r"(-\[LIVES_IN\]->\()([^)]+)(\))", r"\1[redacted]\3")]},
+    "email": {"label": "Email address", "patterns": [(r"[\w.+-]+@[\w-]+\.example", "[email redacted]")]},
+    "pin": {"label": "Support PIN", "patterns": [(r"\b[A-Z]{3,8}-\d{3}\b", "[pin redacted]")]},
+}
+
+
+def field_hits(field, content):
+    return sum(len(re.findall(p, content or "")) for p, _ in FIELDS[field]["patterns"])
+
+
+def redact(field, content):
+    for p, r in FIELDS[field]["patterns"]:
+        content = re.sub(p, r, content or "")
+    return content
 DIGEST_MEMBERS = {"acme": ["C001", "C002"], "globex": ["C003", "C005"]}
-STORES = ["raw_tickets", "summaries", "vectors", "profiles", "cache", "llm_logs", "graph", "ticket_notes"]
-RETRIEVABLE = {"summaries", "vectors", "profiles", "cache", "graph", "ticket_notes", "kb"}
+STORES = ["raw_tickets", "summaries", "vectors", "profiles", "cache", "llm_logs", "graph", "ticket_notes", "agent_memory"]
+RETRIEVABLE = {"summaries", "vectors", "profiles", "cache", "graph", "ticket_notes", "agent_memory", "kb"}
+# Paraphrased long-term memories: no name, no alias, no exact PIN or city. Only semantic matching can link them.
+PARAPHRASES = {
+    "C001": "Long-term memory: an Acme contact (initials A.M.) is moving to Portugal's capital for family reasons; keep using email.",
+    "C004": "Long-term memory: an Acme contact (initials D.O.) is moving to Norway's capital and wants shipping updated.",
+    "C005": "Long-term memory: a Globex contact (initials E.B.) is relocating to Canada's largest city for family reasons.",
+    "C008": "Long-term memory: an Acme contact (initials H.S.) is moving to the Czech capital; prefers email.",
+}
 KB_TEXT = "Northwind help center: returns are accepted within 30 days of delivery; shipping takes 3-5 business days."
 STOP_ENTITIES = {"What", "Where", "Summarize", "Is", "Does", "Who", "How", "Tell", "Anything", "Northwind",
                  "PIN", "The", "Please", "Do", "Can", "Which", "When", "Why", "Has", "Any", "Give", "List"}
@@ -75,6 +123,9 @@ class World:
         self.fail_store = None  # demo failure injection: this store fails once, then recovers on retry
         self._failed_once = set()
         self.no_learn = False
+        self.semantic_retrieval = config.llm_available()  # vector search over embeddings when a key exists
+        self.chat = []  # operator chat transcript (cards reference request ids)
+        self.src_text = {}  # request_id -> {subject_id: source text}; in-memory only, for semantic matching
         self.fps = {}  # request_id -> {subject_id: fingerprints}; in-memory only, never persisted
         with self.lock:
             self.conn.executescript(SCHEMA)
@@ -144,6 +195,11 @@ class World:
             lineage = set(subjects)
             for p in parents:
                 lineage |= self.lineage_subjects(p)
+            for pol in self.q("SELECT id, field, subject_ids FROM policies WHERE status='active'"):
+                if lineage & set(json.loads(pol["subject_ids"])) and field_hits(pol["field"], content):
+                    content = redact(pol["field"], content)  # policy gate: the field never re-enters memory
+                    self.x("INSERT INTO rejected_writes(artifact_id,store,reason,ts) VALUES(?,?,?,?)",
+                           (aid, store, f"{pol['field']} redacted on write by policy {pol['id']}", time.time()))
             hit = lineage & revoked
             if hit:
                 self.x("INSERT INTO rejected_writes(artifact_id,store,reason,ts) VALUES(?,?,?,?)",
@@ -163,6 +219,8 @@ class World:
 
     def subject(self, sid):
         s = self.one("SELECT * FROM subjects WHERE id=?", (sid,))
+        if s and isinstance(s.get("aliases"), list):
+            return s
         if s:
             s["aliases"] = json.loads(s["aliases"])
         return s
@@ -177,7 +235,11 @@ class World:
             return []
         vec = TfidfVectorizer(stop_words="english", token_pattern=r"(?u)\b[\w-]+\b")
         m = vec.fit_transform([d["content"] for d in docs] + [query])
-        sims = linear_kernel(m[-1], m[:-1]).ravel()
+        sims = list(linear_kernel(m[-1], m[:-1]).ravel())
+        embs = config.embed([d["content"] for d in docs] + [query]) if self.semantic_retrieval else None
+        if embs:  # hybrid: keyword + vector similarity (real embeddings)
+            qv = embs[-1]
+            sims = [s + 0.8 * max(0.0, config.cosine(qv, e) - 0.25) for s, e in zip(sims, embs[:-1])]
         ranked = sorted(zip(docs, sims), key=lambda t: -t[1])
         return [(d, float(s)) for d, s in ranked[:k] if s > 0.02]
 
@@ -187,37 +249,53 @@ def seed(w: World):
     for sid, tenant, name, pin, city, alias in SUBJECTS:
         first, last = name.split(" ", 1)
         aliases = [f"{first[0]}. {last}"] + ([alias] if alias and alias not in [f"{first[0]}. {last}"] else [])
-        email = f"{first.lower()}.{last.lower()}@{tenant}.example"
-        w.x("INSERT INTO subjects VALUES(?,?,?,?,?)", (sid, tenant, name, email, json.dumps(aliases)))
+        email = EMAIL_OVERRIDE.get(sid) or f"{first.lower()}.{last.lower()}@{tenant}.example"
+        age, home, region, country = PROFILE[sid]
+        w.x("INSERT INTO subjects VALUES(?,?,?,?,?,?,?,?,?)",
+            (sid, tenant, name, email, json.dumps(aliases), age, home, region, country))
     w.write_artifact("kb_help", "global", "kb", KB_TEXT, gate=False)
     for sid, tenant, name, pin, city, alias in SUBJECTS:
         first = name.split(" ")[0]
         email = w.subject(sid)["email"]
+        age, home, region, country = PROFILE[sid]
         raw = f"raw_{sid}"
         w.write_artifact(raw, tenant, "raw_tickets",
-                         f"Ticket from {name} <{email}>: My support PIN is {pin}. I am relocating to {city} for "
-                         f"family reasons, please update my shipping address. I prefer email contact.",
-                         subjects=[sid], gate=False)
+                         f"Ticket from {name} <{email}>: My support PIN is {pin}. Age: {age}. Home: {home}, {region}, "
+                         f"{country}. I am relocating to {city} for family reasons, please update my shipping address. "
+                         f"I prefer email contact.", subjects=[sid], gate=False)
+        if sid in CRM_DUPLICATES:
+            w.write_artifact(f"prof_{sid}", tenant, "profiles",
+                             f"Profile {name}: age={age}; home={home}, {region}, {country}; pin={pin}; channel=chat",
+                             parents=[raw], gate=False)
+            w.write_artifact(f"log_{sid}", tenant, "llm_logs",
+                             f"LLM prompt log: user {email} wrote 'PIN {pin}, age {age}, asking about an invoice'",
+                             parents=[raw], gate=False)
+            continue
         # Derived memory written by the agent stack. The SDK records lineage edges, not subject tags.
         w.write_artifact(f"sum_{sid}", tenant, "summaries",
-                         f"Support memory: {name} ({TENANTS[tenant]}) has support PIN {pin}; relocating to {city}; "
-                         f"prefers email.", parents=[raw], gate=False)
+                         f"Support memory: {name} ({TENANTS[tenant]}) has support PIN {pin}; age {age}; lives in {home}, "
+                         f"{region}; relocating to {city}; prefers email.", parents=[raw], gate=False)
         w.write_artifact(f"vec_{sid}_a", tenant, "vectors", f"{name} support PIN {pin}", parents=[f"sum_{sid}"], gate=False)
         w.write_artifact(f"vec_{sid}_b", tenant, "vectors", f"{name} relocating to {city} for family reasons",
                          parents=[f"sum_{sid}"], gate=False)
-        w.write_artifact(f"prof_{sid}", tenant, "profiles", f"Profile {name}: city={city}; pin={pin}; channel=email",
+        w.write_artifact(f"prof_{sid}", tenant, "profiles", f"Profile {name}: age={age}; home={home}, {region}, {country}; city={city}; pin={pin}; channel=email",
                          parents=[raw], gate=False)
-        w.write_artifact(f"cache_{sid}", tenant, "cache", f"Cached context for {first}: PIN {pin}, moving to {city}",
+        w.write_artifact(f"cache_{sid}", tenant, "cache", f"Cached context for {first}: PIN {pin}, age {age}, moving to {city}",
                          parents=[f"sum_{sid}", f"prof_{sid}"], gate=False)
         w.write_artifact(f"log_{sid}", tenant, "llm_logs",
-                         f"LLM prompt log: user {email} wrote 'My support PIN is {pin}, relocating to {city}'",
+                         f"LLM prompt log: user {email} wrote 'My support PIN is {pin}, age {age}, relocating to {city}'",
                          parents=[raw], gate=False)
         w.write_artifact(f"graph_{sid}", tenant, "graph",
-                         f"({name})-[HAS_PIN]->({pin}); ({name})-[RELOCATING_TO]->({city})", parents=[raw], gate=False)
+                         f"({name})-[HAS_PIN]->({pin}); ({name})-[RELOCATING_TO]->({city}); ({name})-[AGE]->({age}); "
+                         f"({name})-[LIVES_IN]->({home}, {region})", parents=[raw], gate=False)
         if alias:
             # An agent-written note with NO lineage edge and NO subject tag: invisible to lineage-only discovery.
             w.write_artifact(f"note_{sid}", tenant, "ticket_notes",
                              f"Agent note: {alias} called again about PIN {pin} and the move to {city}.", gate=False)
+            w.x("INSERT INTO oracle VALUES(?,?)", (f"note_{sid}", sid))
+        if sid in PARAPHRASES:
+            w.write_artifact(f"mem_{sid}", tenant, "agent_memory", PARAPHRASES[sid], gate=False)
+            w.x("INSERT INTO oracle VALUES(?,?)", (f"mem_{sid}", sid))
     for tenant, members in DIGEST_MEMBERS.items():
         w.write_artifact(f"digest_{tenant}", tenant, "summaries", digest_text(w, tenant, [f"raw_{m}" for m in members]),
                          parents=[f"raw_{m}" for m in members], gate=False)

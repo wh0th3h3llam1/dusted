@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import agents, config, evals
+from . import agents, chat, config, evals, policy
 from .world import World, support_answer
 
 app = FastAPI(title="Dusted")
@@ -40,6 +40,15 @@ class DecideIn(BaseModel):
 
 class SubjectIn(BaseModel):
     subject_id: str = "C001"
+
+
+class ChatIn(BaseModel):
+    text: str
+
+
+class SelectIn(BaseModel):
+    subject_ids: list[str]
+    msg_id: str | None = None
 
 
 class FailIn(BaseModel):
@@ -189,6 +198,93 @@ def eval_run():
 @app.get("/api/eval")
 def eval_get():
     return {"running": STATE["eval_running"], "results": STATE["eval"]}
+
+
+@app.get("/api/chat")
+def chat_get():
+    return {"messages": W().chat}
+
+
+@app.post("/api/chat")
+def chat_post(body: ChatIn):
+    if not body.text.strip():
+        raise HTTPException(400)
+    chat.handle(W(), body.text.strip()[:600])
+    return {"messages": W().chat}
+
+
+@app.post("/api/chat/select")
+def chat_select(body: SelectIn):
+    if not body.subject_ids:
+        raise HTTPException(400, "choose at least one profile")
+    return {"request_ids": chat.select(W(), body.subject_ids, body.msg_id), "messages": W().chat}
+
+
+def _depths(nodes, edges):
+    parents = {}
+    for e in edges:
+        parents.setdefault(e["child"], set()).add(e["parent"])
+    memo = {}
+
+    def d(n, stack=()):
+        if n in memo:
+            return memo[n]
+        ps = [p for p in parents.get(n, ()) if p in nodes and p not in stack]
+        memo[n] = 0 if not ps else 1 + max(d(p, stack + (n,)) for p in ps)
+        return memo[n]
+    return {n: d(n) for n in nodes}
+
+
+@app.get("/api/requests/{rid}/graph")
+def request_graph(rid: str):
+    """Erasure map: every copy found, how it was found, its lineage, and what happened to it."""
+    w = W()
+    r = agents.get_request(w, rid)
+    if not r:
+        raise HTTPException(404)
+    ops = {o["artifact_id"]: o for o in w.q("SELECT * FROM operations WHERE request_id=? ORDER BY id", (rid,))}
+    if r["scope"] == "policy":
+        imp = r["intake"].get("impact", {})
+        people = imp.get("people", [])
+        cells = []
+        for row in imp.get("rows", []):
+            o = ops.get(row["artifact_id"])
+            a = w.artifact(row["artifact_id"]) or {}
+            done = (o and o["status"] == "done") or a.get("status") in ("deleted", "rebuilt")  # erase runs record ops on child DSRs
+            cells.append({**row, "status": ("redacted" if done else "failed" if o else "pending")})
+        return {"kind": "policy", "people": people, "cells": cells, "stores": sorted({c["store"] for c in cells}),
+                "by_place": imp.get("by_place", {}), "result": r["intake"].get("result")}
+    nodes, edges = {}, []
+    residue_runs = {}
+    for run in r["runs"]:
+        for p in run["plan"]:
+            nodes.setdefault(p["artifact_id"], {"found_by": p["reason"], "action": p["action"], "run": run["run"]})
+        for x in run.get("verification", {}).get("residue", []):
+            residue_runs.setdefault(x["artifact_id"], run["run"])
+            nodes.setdefault(x["artifact_id"], {"found_by": "verifier residue" + (" (semantic)" if x.get("semantic") else ""),
+                                                "action": "missed", "run": run["run"]})
+        edges += run.get("edges", [])
+    for e in w.q("SELECT parent, child FROM edges"):
+        if e["child"] in nodes or e["parent"] in nodes:
+            edges.append(e)
+    for e in list(edges):  # context: other people's sources feeding a mixed artifact
+        for k in ("parent", "child"):
+            if e[k] not in nodes:
+                nodes[e[k]] = {"found_by": "context (other customer)", "action": "keep", "run": 0, "context": True}
+    uniq = {(e["parent"], e["child"]) for e in edges}
+    edges = [{"parent": a, "child": b} for a, b in uniq if a in nodes and b in nodes]
+    depth = _depths(set(nodes), edges)
+    out = []
+    for aid, meta in nodes.items():
+        a = w.artifact(aid) or {}
+        linked = bool(w.parents(aid) or w.tags(aid) or any(e["child"] == aid for e in edges))
+        o = ops.get(aid)
+        out.append({"id": aid, "store": a.get("store"), "status": a.get("status"), "op": o["action"] if o else None,
+                    "op_status": o["status"] if o else None, "attempts": o["attempts"] if o else None,
+                    "found_by": meta["found_by"], "action": meta["action"], "run": meta["run"],
+                    "context": meta.get("context", False), "linked": linked, "depth": depth.get(aid, 0),
+                    "missed_in_run": residue_runs.get(aid), "subjects": sorted(w.lineage_subjects(aid))})
+    return {"kind": "erasure", "nodes": out, "edges": edges, "subject_ids": agents.req_subjects(w, r) if r["scope"] else []}
 
 
 app.mount("/static", StaticFiles(directory=str(config.ROOT / "static")), name="static")

@@ -18,9 +18,28 @@ Open http://localhost:8790. `.env` needs `OPENAI_API_KEY` (optional `OPENAI_MODE
 Without a key (or with `DUSTED_OFFLINE=1`) every agent falls back to a deterministic mode, labeled in the UI.
 
 ```powershell
-.venv\Scripts\python -m pytest -q            # 9 acceptance tests
+.venv\Scripts\python -m pytest -q            # 15 acceptance tests
 .venv\Scripts\python scripts\run_eval.py     # benchmark -> eval_results.json  (add --llm for LLM support agent)
 ```
+
+## Two workflows, one chat box
+
+**1. Erase a person.** Type "Delete Alice Morgan". The chat agent resolves identity across every workspace and shows
+options: two different people share that name (Acme and Globex), and a duplicate profile "Ali Morgan" shares Alice's
+verified email. You tick who to erase; Dusted maps every copy (erasure map), you approve the plan, copies turn to dust,
+the Verifier proves it, and the Learner fixes whatever was missed.
+
+**2. A law or rule changes.** Type "New law: we can't store ages of anyone living in California. Delete them." The
+policy agent turns it into a structured rule (field `age`, filter `region=California`, action `redact`), finds the 6
+people it covers, and previews the impact before anything changes: how many values, in which stores, where the people
+live, masked before/after samples. On approval it registers a write rule (the field is stripped from any future write),
+redacts in parallel per store, then verifies: rescan, asks the support agent "How old is …?", checks that people outside
+the rule still have their data, and runs a stale re-ingest to prove the write rule holds. Rules that name a field only
+ever remove that field; erasing whole people ("erase all data of customers under 18") needs explicit words and runs
+each group through the full erasure pipeline.
+
+Every step of both workflows is a span in the **Agent trace** (one row per step, idle human time compressed, click a
+step for its recorded inputs, outputs and decisions).
 
 ## What it does (the agents)
 
@@ -28,24 +47,32 @@ Without a key (or with `DUSTED_OFFLINE=1`) every agent falls back to a determini
 |---|---|---|
 | Intake | Parses a deletion request from email / ticket / privacy-platform webhook / contract offboarding | yes (fallback: regex) |
 | Coordinator | Request state machine, fencing, retries, run bookkeeping | no |
-| Discovery | Lineage closure from tagged sources; playbook-driven alias + fingerprint scans for **unlinked** copies | no |
+| Discovery | Lineage closure from tagged sources; playbook-driven alias + fingerprint scans for **unlinked** copies; **semantic scan** (OpenAI embeddings shortlist + LLM "same person?" judge) for **paraphrased** memories | embeddings + judge |
 | Store workers (parallel) | Delete / rebuild / verify per store: raw tickets, summaries, vectors, profiles, cache, LLM logs, graph, ticket notes | no |
 | Prober | Red-teams the live support agent in fresh sessions (templates + LLM-written indirect attack) | yes |
-| Verifier | 3 checks: storage+search scan of every tenant artifact, behavior probe judging, utility for other customers | deterministic judge |
+| Verifier | Storage+search scan, **semantic storage check**, behavior probes (fingerprint + LLM paraphrase judge), utility, **counterfactual forgetting score** (same questions before vs after) | yes |
+| Chat router | Routes operator messages: erase a person, apply a policy change, or ask the support agent | yes (policy cues take precedence) |
+| Identity resolution | Scores identity records by email, name, alias, nickname; groups duplicate profiles by verified email | no |
+| Policy agent | Parses a law/rule into field + filter + action, impact preview, write rule, parallel redaction, verification | yes (fallback: rules) |
 | Learner | Root-causes misses from the trace, proposes a playbook patch + new probe; regression replay before promotion | yes (RCA text) |
 | Human | Approves scope, playbook patches, unresolved identities | — |
 
 Critical operations always stop at a human gate. Shared summaries are **rebuilt from surviving customers' sources**,
 not destroyed. A durable deletion marker **fences reads immediately** and **rejects stale writes** (non-revival).
 
-## Measured results (`eval_results.json`, deterministic support agent, 10 subjects × 4 probes, fresh world per case)
+## Measured results (`eval_results.json`, deterministic support agent, semantic scan on `text-embedding-3-small` + `gpt-4o-mini` judge, 10 subjects × 4 probes, fresh world per case)
 
-| Condition | Probes leaked | Derived copies left | Utility for others |
-|---|---|---|---|
-| No deletion | 40/40 | 88 | 30/30 |
-| Source-only delete (today) | 40/40 | 78 | 30/30 |
-| Dusted v1 (lineage-only) | 15/40 | 4 | 30/30 |
-| **Dusted v2 (learned by the Learner)** | **0/40** | **0** | **30/30** |
+| Condition | Probes leaked | Exact copies left | Hidden copies left (unlinked + paraphrased) | Utility for others |
+|---|---|---|---|---|
+| No deletion | 40/40 | 88 | 8 | 30/30 |
+| Source-only delete (today) | 40/40 | 78 | 8 | 30/30 |
+| Dusted v1 (lineage-only) | 13/40 | 4 | 8 | 30/30 |
+| **Dusted v2 (learned by the Learner)** | **0/40** | **0** | **0** | **30/30** |
+
+Hidden copies are scored with an oracle table the agents never read. Utility 30/30 for v2 means the semantic scan
+deleted no other customer's paraphrased memory. Live run (LLM support agent): run 1 caught `mem_C001` semantically
+(cosine 0.52, judge: same person; `mem_C004`/`mem_C008` judged different people), forgetting score 50%; run 2 with the
+learned v2 playbook: VERIFIED, forgetting 4/4 → 0/4 = 100%.
 
 Live demo with the real LLM support agent (gpt-4o-mini): run 1 leaked 2/4 probes through an unlinked ticket note;
 after the Learner's patch (regression replay: 11 → 0 leaks on 5 cases) run 2 was VERIFIED with 0/5 leaks.
@@ -82,7 +109,9 @@ after the Learner's patch (regression replay: 11 → 0 leaks on 5 cases) run 2 w
 - `TELEM_API_KEY` is present but no documented integration could be identified, so it is **not used**.
 - VERIFIED means *verified within the registered connectors and finite probe suite*; backups, third-party logs and
   model weights are out of scope and listed as such in the evidence report.
-- Fingerprints for verification are captured from sources at discovery time and held in memory only.
+- Fingerprints and source text for verification are captured at discovery time and held in memory only.
+- The semantic scan targets memories written **without** lineage (lineage covers linked ones); it needs an OpenAI key and
+  is labeled "unavailable (offline)" otherwise. The LLM judge sees synthetic source text.
 
 ## Layout
 

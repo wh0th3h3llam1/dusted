@@ -12,7 +12,13 @@
 | Tenant offboarding | VERIFIED | test_tenant_offboarding_removes_everything_for_tenant |
 | Evidence report without deleted content | VERIFIED | test_evidence_has_no_deleted_content |
 | Benchmark | VERIFIED | eval_results.json (deterministic mode) |
-| Console UI + snap | PASS (browser QA, no console errors) | screenshots during build |
+| Semantic deletion (embeddings + LLM judge) | VERIFIED | live run: mem_C001 caught, others untouched; test_semantic_scan_finds_paraphrase (stub) |
+| Counterfactual forgetting score | VERIFIED | test_counterfactual_forgetting_score; live 50% → 100% |
+| Light UI mockup | APPROVED by user, superseded by the live console | static/mockup.html |
+| Chat: erase with identity options (same name, duplicate profile) | VERIFIED | browser run DSR-1001 (C001+C012): run1 incomplete, v2 learned, run2 VERIFIED 100%; test_chat_* |
+| Policy workflow (law change -> impact -> redact -> verify) | VERIFIED | browser: CA ages, 6 people, 33 values, VERIFIED; minors erase via child DSR; test_policy_* |
+| Light console (chat, erasure map with dust, impact matrix, waterfall trace, benchmark) | PASS (browser QA) | static/index.html, app.js, map.js |
+| Old dark console | RETIRED | static/legacy/ |
 | Real email/ticket connectors | MOCKED (simulated payloads) | labeled in UI |
 | Cognee / Superlinked / Bright Data | NOT BUILT (roadmap) | — |
 | TELEM_API_KEY | NOT USED — no documented integration found | — |

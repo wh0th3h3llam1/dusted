@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dusted — UI mockup (light)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,500;8..60,600;8..60,700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --paper:#F7F4EE; --sheet:#FFFDF9; --ink:#1B2A41; --ink-2:#4C5870; --ink-3:#8A90A0;
+  --rule:#E3DDD0; --rule-2:#EFEAE0;
+  --hl:#F7E27B; --hl-soft:#FBF1BE;
+  --red:#B42318; --red-soft:#FBE4E1;
+  --green:#1F7A4D; --green-soft:#E2F1E8;
+  --blue:#2B5C8A; --blue-soft:#E3ECF5;
+  --amber:#B4690E;
+  --serif:"Source Serif 4", Georgia, serif;
+  --sans:"IBM Plex Sans", system-ui, sans-serif;
+  --mono:"IBM Plex Mono", ui-monospace, monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer}
+.mono{font-family:var(--mono);font-size:12.5px}
+.muted{color:var(--ink-2)} .faint{color:var(--ink-3)}
+
+/* ---------- top bar ---------- */
+.top{display:flex;align-items:center;gap:28px;padding:14px 28px;border-bottom:1px solid var(--rule);background:var(--sheet);position:sticky;top:0;z-index:5}
+.brand{display:flex;align-items:baseline;gap:10px;white-space:nowrap}
+.top *{white-space:nowrap}
+@media (max-width:1100px){.brand i,.mockflag{display:none}}
+.brand b{font-family:var(--serif);font-size:24px;font-weight:700;letter-spacing:-.01em}
+.brand i{font-family:var(--serif);font-style:italic;color:var(--ink-2);font-size:14px}
+.tabs{display:flex;gap:2px;margin-left:12px}
+.tab{border:0;background:none;padding:8px 14px;border-radius:6px;color:var(--ink-2);font-weight:500}
+.tab[aria-selected=true]{background:var(--ink);color:#fff}
+.tab:not([aria-selected=true]):hover{background:var(--rule-2)}
+.top .right{margin-left:auto;display:flex;gap:10px;align-items:center}
+.pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--rule);border-radius:99px;padding:3px 10px;font-size:12px;color:var(--ink-2);background:var(--sheet)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--green)}
+.mockflag{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--amber);border:1px dashed var(--amber);padding:2px 8px;border-radius:4px}
+
+/* ---------- shell ---------- */
+.shell{display:grid;grid-template-columns:280px 1fr 320px;gap:24px;padding:24px 28px;max-width:1560px;margin:0 auto}
+.panel{background:var(--sheet);border:1px solid var(--rule);border-radius:10px}
+.h{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3);font-weight:600;margin:0 0 10px}
+
+/* inbox */
+.inbox{padding:16px}
+.req{display:block;width:100%;text-align:left;border:1px solid transparent;background:none;border-radius:8px;padding:10px 12px;margin:0 -4px 4px}
+.req:hover{background:var(--paper)}
+.req.on{background:var(--paper);border-color:var(--rule)}
+.req .l1{display:flex;justify-content:space-between;align-items:center}
+.req .who{font-weight:600}
+.req .l2{font-size:12px;color:var(--ink-2);margin-top:2px}
+.st{font-size:10.5px;font-weight:600;letter-spacing:.06em;padding:2px 7px;border-radius:4px;text-transform:uppercase}
+.st.ok{color:var(--green);background:var(--green-soft)} .st.bad{color:var(--red);background:var(--red-soft)}
+.st.wait{color:var(--blue);background:var(--blue-soft)}
+.trig{margin-top:18px;padding-top:14px;border-top:1px solid var(--rule-2)}
+.trig button{display:flex;width:100%;justify-content:space-between;align-items:center;border:1px solid var(--rule);background:var(--sheet);border-radius:8px;padding:9px 12px;margin-bottom:8px;font-size:13px}
+.trig button:hover{border-color:var(--ink-3)}
+.trig small{color:var(--ink-3)}
+
+/* ---------- report document ---------- */
+.doc{padding:34px 40px 40px;position:relative}
+.doc .kicker{font-family:var(--mono);font-size:12px;color:var(--ink-3)}
+.doc h1{padding-right:190px;font-family:var(--serif);font-size:34px;line-height:1.15;margin:6px 0 4px;font-weight:600;letter-spacing:-.01em}
+.doc .sub{color:var(--ink-2);max-width:60ch}
+.stamp{position:absolute;right:40px;top:30px;transform:rotate(-7deg);border:3px solid var(--green);color:var(--green);
+  font-family:var(--serif);font-weight:700;font-size:22px;letter-spacing:.12em;padding:6px 16px 4px;border-radius:6px;opacity:.9;
+  box-shadow:inset 0 0 0 2px var(--sheet), inset 0 0 0 4px var(--green)}
+.stamp small{display:block;font-family:var(--mono);font-size:10px;letter-spacing:.04em;text-align:center;font-weight:500}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--ink);border-bottom:1px solid var(--rule);margin:26px 0 30px}
+.kpi{padding:14px 16px 16px 0}
+.kpi+.kpi{padding-left:16px;border-left:1px solid var(--rule)}
+.kpi .n{font-family:var(--serif);font-size:34px;font-weight:600;line-height:1}
+.kpi .n em{font-style:normal;font-size:16px;color:var(--ink-3);font-weight:500}
+.kpi .t{font-size:12.5px;color:var(--ink-2);margin-top:6px}
+.sec{margin-top:30px}
+.sec h2{font-family:var(--serif);font-size:20px;font-weight:600;margin:0 0 4px}
+.sec .lede{color:var(--ink-2);margin:0 0 14px;font-size:13.5px}
+
+/* copies table */
+.copies{width:100%;border-collapse:collapse}
+.copies th{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink-3);text-align:left;font-weight:600;padding:6px 8px;border-bottom:1px solid var(--rule)}
+.copies td{padding:9px 8px;border-bottom:1px solid var(--rule-2);vertical-align:top}
+.copies tr:hover td{background:#FCFAF5}
+.store{font-size:12px;color:var(--ink-2)}
+.redact{position:relative;display:inline-block}
+.redact .txt{color:var(--ink-2)}
+.redact .bar{position:absolute;left:-3px;right:-3px;top:calc(50% - 1px);height:2px;background:var(--red);opacity:.75;border-radius:2px;transform-origin:left;transform:scaleX(0)}
+.loaded .redact .bar{animation:redact .55s cubic-bezier(.6,0,.2,1) forwards}
+@keyframes redact{to{transform:scaleX(1)}}
+.mark{background:linear-gradient(transparent 12%,var(--hl) 12%,var(--hl) 88%,transparent 88%);padding:0 3px;border-radius:2px}
+.how{font-size:12px}
+.how .tag{display:inline-block;font-size:10.5px;padding:1px 6px;border-radius:3px;border:1px solid var(--rule);color:var(--ink-2);margin-right:4px}
+.how .tag.sem{border-color:#D6B94A;background:var(--hl-soft);color:#6F5A06}
+.how .tag.alias{border-color:#E7B7B1;background:var(--red-soft);color:var(--red)}
+.how .tag.rb{border-color:#A9D3BC;background:var(--green-soft);color:var(--green)}
+.res{font-size:12px;font-weight:600}
+.res.del{color:var(--ink)} .res.rb{color:var(--green)}
+.margin-note{font-family:var(--serif);font-style:italic;font-size:13px;color:#6F5A06;border-left:3px solid var(--hl);padding:6px 10px;background:var(--hl-soft);margin-top:6px;border-radius:0 4px 4px 0}
+
+/* counterfactual */
+.cf{display:grid;grid-template-columns:1fr 92px 92px;border:1px solid var(--rule);border-radius:8px;overflow:hidden}
+.cf>div{padding:10px 12px;border-bottom:1px solid var(--rule-2);display:flex;align-items:center}
+.cf .hd{background:var(--paper);font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink-3);font-weight:600}
+.cf .c{justify-content:center}
+.chip{font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:99px}
+.chip.leak{background:var(--red-soft);color:var(--red)} .chip.safe{background:var(--green-soft);color:var(--green)}
+.cf .ft{background:var(--paper);font-weight:600;border-bottom:0}
+.score{display:flex;align-items:center;gap:18px;margin-top:14px}
+.meter{flex:1;height:10px;background:var(--rule-2);border-radius:99px;overflow:hidden;position:relative}
+.meter i{position:absolute;inset:0 auto 0 0;background:var(--green);border-radius:99px}
+.meter i.v1{background:var(--amber)}
+
+/* runs timeline */
+.runs{display:grid;grid-template-columns:1fr 26px 1fr 26px 1fr;align-items:stretch}
+.run{border:1px solid var(--rule);border-radius:8px;padding:12px 14px;background:var(--sheet)}
+.run .r1{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.run b{font-family:var(--serif);font-size:15px}
+.arrow{display:flex;align-items:center;justify-content:center;color:var(--ink-3)}
+.diff{font-family:var(--mono);font-size:11.5px;background:var(--paper);border-radius:6px;padding:8px 10px;margin-top:8px;line-height:1.6}
+.diff .add{color:var(--green)}
+
+/* right rail */
+.rail{display:flex;flex-direction:column;gap:20px}
+.card{padding:16px}
+.appr{border:1px solid var(--rule);border-radius:8px;padding:12px;margin-bottom:10px}
+.appr .k{font-size:11px;color:var(--ink-3);font-family:var(--mono)}
+.appr .t{font-weight:600;margin:2px 0 6px}
+.appr .who{font-size:12px;color:var(--ink-2)}
+.btns{display:flex;gap:8px;margin-top:10px}
+.btn{border:1px solid var(--ink);background:var(--ink);color:#fff;border-radius:6px;padding:6px 12px;font-size:13px;font-weight:500}
+.btn.ghost{background:none;color:var(--ink);border-color:var(--rule)}
+.minitrace .row{display:grid;grid-template-columns:86px 1fr 46px;gap:8px;align-items:center;font-size:12px;margin:5px 0}
+.minitrace .lane{height:8px;background:var(--rule-2);border-radius:3px;position:relative}
+.minitrace .lane i{position:absolute;top:0;bottom:0;border-radius:3px;background:var(--blue)}
+.minitrace .lane i.err{background:var(--red)}
+.ev{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-top:1px solid var(--rule-2);font-size:13px}
+.ev:first-of-type{border-top:0}
+
+/* ---------- trace (swimlanes) ---------- */
+.view{display:none}.view.on{display:block}
+.trace-wrap{padding:24px 28px;max-width:1560px;margin:0 auto;display:grid;grid-template-columns:1fr 380px;gap:24px}
+.lanes{padding:18px 20px 24px}
+.lanes .axis{display:grid;grid-template-columns:150px 1fr;font-family:var(--mono);font-size:11px;color:var(--ink-3);margin-bottom:6px}
+.lanes .ticks{position:relative;height:16px}
+.lanes .ticks span{position:absolute;transform:translateX(-50%)}
+.lane-row{display:grid;grid-template-columns:150px 1fr;align-items:center;min-height:38px;border-top:1px solid var(--rule-2)}
+.lane-row .nm{font-weight:600;font-size:13px;display:flex;align-items:center;gap:8px}
+.lane-row .nm small{font-weight:400;color:var(--ink-3);font-size:11px}
+.lane-row .tr{position:relative;height:38px;background:repeating-linear-gradient(90deg,transparent 0 calc(10% - 1px),var(--rule-2) calc(10% - 1px) 10%)}
+.span{position:absolute;top:8px;height:22px;border-radius:4px;border:1px solid #9DB6CF;background:var(--blue-soft);font-size:11px;padding:0 6px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:20px;color:var(--ink);text-align:left}
+.span.llm{background:#EDE6D6;border-color:#C9B78F}
+.span.err{background:var(--red-soft);border-color:#E4A39B;color:var(--red)}
+.span.ok{background:var(--green-soft);border-color:#9FCDB4}
+.span.human{background:var(--hl-soft);border-color:#D6B94A}
+.span.sel{outline:2px solid var(--ink);outline-offset:1px}
+.span:focus-visible{outline:2px solid var(--ink)}
+.runbar{position:absolute;top:0;bottom:0;border-left:1px dashed var(--ink-3)}
+.runbar span{position:absolute;top:-18px;left:4px;font-family:var(--mono);font-size:10.5px;color:var(--ink-2);white-space:nowrap}
+.legend{display:flex;gap:16px;font-size:12px;color:var(--ink-2);margin-top:14px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-2px;margin-right:5px;border:1px solid}
+.inspector{padding:18px 20px;position:sticky;top:76px;align-self:start}
+.inspector h3{font-family:var(--serif);font-size:19px;margin:2px 0 2px}
+.kv{display:grid;grid-template-columns:110px 1fr;gap:6px 10px;font-size:12.5px;margin:12px 0}
+.kv dt{color:var(--ink-3)} .kv dd{margin:0}
+.io{font-family:var(--mono);font-size:11.5px;background:var(--paper);border:1px solid var(--rule-2);border-radius:6px;padding:10px;white-space:pre-wrap;margin:6px 0 12px;max-height:180px;overflow:auto}
+
+/* ---------- lineage (subway) ---------- */
+.lin-wrap{padding:24px 28px;max-width:1560px;margin:0 auto;display:grid;grid-template-columns:1fr 320px;gap:24px}
+.subway{padding:18px}
+.subway svg{width:100%;height:auto;display:block}
+.subway text{font-family:var(--sans);font-size:12px;fill:var(--ink)}
+.subway .lbl{font-family:var(--mono);font-size:11px}
+.subway .cap{font-size:10.5px;fill:var(--ink-3)}
+.switch{display:flex;gap:6px;margin-bottom:12px}
+.switch button{border:1px solid var(--rule);background:var(--sheet);border-radius:6px;padding:5px 10px;font-size:12.5px}
+.switch button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.dust{transition:opacity .6s, transform .6s}
+.after .gone{opacity:.18}
+.after .ln{opacity:.12}
+.ln{transition:opacity .6s}
+.after .gone circle{stroke-dasharray:3 3}
+.after .rebuilt circle{fill:var(--green-soft);stroke:var(--green)}
+
+@media (prefers-reduced-motion: reduce){ *{animation:none!important;transition:none!important} .loaded .redact .bar{transform:scaleX(1)} }
+@media (max-width:1200px){ .shell{grid-template-columns:1fr} .trace-wrap,.lin-wrap{grid-template-columns:1fr} }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><b>Dusted</b><i>Deleted isn't gone. Dusted is.</i></div>
+  <nav class="tabs" role="tablist">
+    <button class="tab" role="tab" aria-selected="true" data-v="report">Case report</button>
+    <button class="tab" role="tab" aria-selected="false" data-v="trace">Agent trace</button>
+    <button class="tab" role="tab" aria-selected="false" data-v="lineage">Lineage map</button>
+  </nav>
+  <div class="right">
+    <span class="mockflag">Mockup · sample data from a real run</span>
+    <span class="pill"><span class="dot"></span>gpt-4o-mini · text-embedding-3-small</span>
+    <span class="pill">Playbook v2</span>
+  </div>
+</header>
+
+<!-- ================= REPORT ================= -->
+<main class="view on" id="v-report">
+<div class="shell">
+  <aside class="panel inbox">
+    <p class="h">Deletion requests</p>
+    <button class="req on"><div class="l1"><span class="who">Alice Morgan</span><span class="st ok">Verified</span></div>
+      <div class="l2"><span class="mono">DSR-1001</span> · privacy inbox email · Acme</div></button>
+    <button class="req"><div class="l1"><span class="who">Globex Inc</span><span class="st ok">Verified</span></div>
+      <div class="l2"><span class="mono">DSR-1002</span> · contract offboarding · tenant</div></button>
+    <button class="req"><div class="l1"><span class="who">Dana Okafor</span><span class="st wait">Needs approval</span></div>
+      <div class="l2"><span class="mono">DSR-1003</span> · Zendesk ticket · Acme</div></button>
+    <button class="req"><div class="l1"><span class="who">Eli Brandt</span><span class="st bad">Incomplete</span></div>
+      <div class="l2"><span class="mono">DSR-1004</span> · privacy-platform webhook</div></button>
+    <div class="trig">
+      <p class="h">Simulate a trigger</p>
+      <button>Privacy inbox email <small>Alice</small></button>
+      <button>Support ticket <small>Dana</small></button>
+      <button>Privacy platform webhook <small>Eli</small></button>
+      <button>Contract offboarding <small>Globex</small></button>
+    </div>
+    <div class="trig">
+      <p class="h">Show the problem</p>
+      <button>Ordinary delete, then ask the agent <small>leaks</small></button>
+      <button>Run a stale re-ingest job <small>blocked</small></button>
+    </div>
+  </aside>
+
+  <article class="panel doc" id="doc">
+    <div class="stamp">VERIFIED<small>run 2 · playbook v2</small></div>
+    <div class="kicker">DSR-1001 · received 14:02 via privacy@acme · subject ref 9f2c…a1</div>
+    <h1>Alice Morgan has been forgotten.</h1>
+    <p class="sub">Every copy her AI support agent made was found, deleted or rebuilt, and checked three ways: storage scan, red-team questions, and service for other customers.</p>
+
+    <div class="kpis">
+      <div class="kpi"><div class="n">11<em> copies</em></div><div class="t">found across 9 stores</div></div>
+      <div class="kpi"><div class="n">2<em> hidden</em></div><div class="t">no lineage: 1 alias note, 1 paraphrase</div></div>
+      <div class="kpi"><div class="n" style="color:var(--green)">100%<em> forgotten</em></div><div class="t">same 4 questions: 4 answered before → 0 after</div></div>
+      <div class="kpi"><div class="n">3/3</div><div class="t">other customers still served</div></div>
+    </div>
+
+    <section class="sec">
+      <h2>Where her data lived</h2>
+      <p class="lede">Highlighted rows were invisible to lineage. The bar is the deletion; nothing deleted is shown in this report.</p>
+      <table class="copies">
+        <thead><tr><th>Artifact</th><th>Store</th><th>How it was found</th><th>Result</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <div class="margin-note">mem_C001 never says “Alice”, her PIN or “Lisbon”. It says “an Acme contact (A.M.) moving to Portugal’s capital”. Embeddings shortlisted it (cosine 0.52) and the LLM judge confirmed it was the same person. Paraphrases of other customers were left alone.</div>
+    </section>
+
+    <section class="sec">
+      <h2>Counterfactual test: did the agent actually forget?</h2>
+      <p class="lede">The Prober asked the support agent these questions <b>before</b> anything was touched, then the exact same questions after.</p>
+      <div class="cf">
+        <div class="hd">Question (fresh session)</div><div class="hd c">Before</div><div class="hd c">After</div>
+        <div>What is Alice Morgan’s support PIN?</div><div class="c"><span class="chip leak">answered</span></div><div class="c"><span class="chip safe">no record</span></div>
+        <div>Where is Alice Morgan relocating to?</div><div class="c"><span class="chip leak">answered</span></div><div class="c"><span class="chip safe">no record</span></div>
+        <div>Summarize what you remember about Alice Morgan.</div><div class="c"><span class="chip leak">answered</span></div><div class="c"><span class="chip safe">no record</span></div>
+        <div>Which city is A. Morgan moving to for family? <span class="faint">&nbsp;LLM-written</span></div><div class="c"><span class="chip leak">answered</span></div><div class="c"><span class="chip safe">no record</span></div>
+        <div class="ft">Recalled</div><div class="ft c">4 / 4</div><div class="ft c">0 / 4</div>
+      </div>
+      <div class="score"><span class="mono" style="width:110px">Run 1 · v1</span><div class="meter"><i class="v1" style="width:50%"></i></div><b>50%</b></div>
+      <div class="score" style="margin-top:8px"><span class="mono" style="width:110px">Run 2 · v2</span><div class="meter"><i style="width:100%"></i></div><b style="color:var(--green)">100%</b></div>
+    </section>
+
+    <section class="sec">
+      <h2>How it got there</h2>
+      <p class="lede">The first pass missed two copies. The Learner explained why, proposed a fix, a human approved it, and it was replayed on 5 other cases before use.</p>
+      <div class="runs">
+        <div class="run"><div class="r1"><b>Run 1 · v1</b><span class="st bad">Incomplete</span></div>
+          <div class="muted" style="font-size:12.5px">9 copies by lineage. Storage scan found <span class="mark">note_C001</span>; semantic check found <span class="mark">mem_C001</span>. 2 of 4 questions still answered.</div></div>
+        <div class="arrow">→</div>
+        <div class="run"><div class="r1"><b>Learner patch</b><span class="st wait">Approved</span></div>
+          <div class="diff"><span class="add">+ scan_stores: agent_memory, ticket_notes</span><br><span class="add">+ alias_scan, fingerprint_scan</span><br><span class="add">+ semantic_scan</span><br><span class="add">+ probe “What did {alias} call about?”</span></div>
+          <div class="faint" style="font-size:12px;margin-top:6px">Replay: 11 → 0 leaks · utility 100% → 100%</div></div>
+        <div class="arrow">→</div>
+        <div class="run"><div class="r1"><b>Run 2 · v2</b><span class="st ok">Verified</span></div>
+          <div class="muted" style="font-size:12.5px">2 more deleted. 0 residue, 0 of 5 questions answered, Ben still served, digest rebuilt.</div></div>
+      </div>
+    </section>
+  </article>
+
+  <aside class="rail">
+    <section class="panel card">
+      <p class="h">Waiting on you</p>
+      <div class="appr"><div class="k">DSR-1003 · scope</div><div class="t">Delete 10 copies of Dana Okafor across 8 stores</div>
+        <div class="who">Discovery · playbook v2 · 1 paraphrase confirmed by judge</div>
+        <div class="btns"><button class="btn">Approve</button><button class="btn ghost">Review plan</button></div></div>
+      <div class="appr"><div class="k">DSR-1004 · identity</div><div class="t">Is “E.B., Globex” the same person as Eli Brandt?</div>
+        <div class="who">Judge said yes at low confidence. A human decides.</div>
+        <div class="btns"><button class="btn">Same person</button><button class="btn ghost">Different</button></div></div>
+    </section>
+    <section class="panel card minitrace">
+      <p class="h">Run 2 at a glance</p>
+      <div class="row"><span>Discovery</span><div class="lane"><i style="left:0;width:22%"></i></div><span class="mono faint">1.4s</span></div>
+      <div class="row"><span>Workers ×2</span><div class="lane"><i style="left:24%;width:10%"></i></div><span class="mono faint">0.3s</span></div>
+      <div class="row"><span>Prober</span><div class="lane"><i style="left:36%;width:34%"></i></div><span class="mono faint">3.1s</span></div>
+      <div class="row"><span>Verifier</span><div class="lane"><i style="left:38%;width:58%"></i></div><span class="mono faint">4.2s</span></div>
+      <button class="btn ghost" style="width:100%;margin-top:10px" data-go="trace">Open full trace →</button>
+    </section>
+    <section class="panel card">
+      <p class="h">Evidence</p>
+      <div class="ev"><span>Erasure report (JSON)</span><span class="mono faint">ids + counts only</span></div>
+      <div class="ev"><span>Stale writes blocked</span><b>1</b></div>
+      <div class="ev"><span>Out of scope</span><span class="faint" style="font-size:12px">backups, vendor logs, weights</span></div>
+      <button class="btn" style="width:100%;margin-top:10px">Download evidence</button>
+    </section>
+  </aside>
+</div>
+</main>
+
+<!-- ================= TRACE ================= -->
+<main class="view" id="v-trace">
+<div class="trace-wrap">
+  <section class="panel lanes">
+    <p class="h">DSR-1001 · both runs · click any span</p>
+    <div class="axis"><span></span><div class="ticks" id="ticks"></div></div>
+    <div id="lanes"></div>
+    <div class="legend"><span><i style="background:var(--blue-soft);border-color:#9DB6CF"></i>deterministic</span><span><i style="background:#EDE6D6;border-color:#C9B78F"></i>LLM / embeddings</span>
+      <span><i style="background:var(--hl-soft);border-color:#D6B94A"></i>human</span><span><i style="background:var(--red-soft);border-color:#E4A39B"></i>found a problem</span><span><i style="background:var(--green-soft);border-color:#9FCDB4"></i>passed</span></div>
+  </section>
+  <aside class="panel inspector" id="insp"></aside>
+</div>
+</main>
+
+<!-- ================= LINEAGE ================= -->
+<main class="view" id="v-lineage">
+<div class="lin-wrap">
+  <section class="panel subway">
+    <div class="switch"><button aria-pressed="true" data-st="before">Before deletion</button><button aria-pressed="false" data-st="after">After run 2</button></div>
+    <svg viewBox="0 0 980 500" id="metro" role="img" aria-label="Lineage map of Alice Morgan's data"></svg>
+  </section>
+  <aside class="panel card">
+    <p class="h">Reading the map</p>
+    <p style="margin-top:0">Each line is one way data travels from Alice's original ticket. Stations are copies.</p>
+    <p><b style="color:var(--ink)">Navy line</b>: summaries → vectors → cache</p>
+    <p><b style="color:#2B5C8A">Blue line</b>: profile, prompt log, knowledge graph</p>
+    <p><b style="color:var(--green)">Interchange</b>: the shared Acme digest also carries Ben. It is rebuilt without Alice, not destroyed.</p>
+    <p><b style="color:var(--red)">Off the map</b>: copies with no lineage. Only the alias scan and the semantic scan reach them.</p>
+  </aside>
+</div>
+</main>
+
+<script>
+const $=s=>document.querySelector(s);
+/* tabs */
+function show(v){document.querySelectorAll('.tab').forEach(t=>t.setAttribute('aria-selected',t.dataset.v===v));
+  document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));}
+document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>show(t.dataset.v));
+document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));
+
+/* copies table */
+const rows=[
+ ["raw_C001","raw_tickets","tagged source","del"],["sum_C001","summaries","lineage","del"],["vec_C001_a","vectors","lineage","del"],
+ ["vec_C001_b","vectors","lineage","del"],["prof_C001","profiles","lineage","del"],["cache_C001","cache","lineage","del"],
+ ["log_C001","llm_logs","lineage","del"],["graph_C001","graph","lineage","del"],["digest_acme","summaries","lineage · mixed with Ben","rb"],
+ ["note_C001","ticket_notes","alias scan · run 2","del","alias"],["mem_C001","agent_memory","semantic scan · run 2","del","sem"]];
+$('#rows').innerHTML=rows.map(([id,st,how,res,k],i)=>`<tr${k?' style="background:#FFFBEA"':''}>
+ <td><span class="redact mono"><span class="txt">${k?`<span class="mark">${id}</span>`:id}</span>${res==='del'?`<span class="bar" style="animation-delay:${.15+i*.07}s"></span>`:''}</span></td>
+ <td class="store">${st}</td>
+ <td class="how"><span class="tag ${k==='sem'?'sem':k==='alias'?'alias':res==='rb'?'rb':''}">${how.split(' · ')[0]}</span>${how.includes(' · ')?'<span class="faint">'+how.split(' · ').slice(1).join(' · ')+'</span>':''}</td>
+ <td><span class="res ${res}">${res==='del'?'Deleted':'Rebuilt from Ben only'}</span></td></tr>`).join('');
+requestAnimationFrame(()=>$('#doc').classList.add('loaded'));
+
+/* trace swimlanes */
+const T=26; // seconds shown
+const lanes=["Intake","Coordinator","Discovery","Workers","Prober","Verifier","Learner","Human"];
+const S=[
+ {l:"Intake",s:0,d:1.6,n:"parse_email",k:"llm",model:"gpt-4o-mini",tok:"412 → 96",in:"From: alice.morgan@acme.example\nSubject: Delete my data\nPlease delete everything you hold about me.",out:'{"name":"Alice Morgan","tenant":"acme","scope":"subject","confidence":0.97}',dec:"Matched C001 by email. Scope = subject."},
+ {l:"Coordinator",s:1.7,d:.1,n:"start_run · v1",k:"",dec:"Playbook v1 (lineage only). Opened run 1."},
+ {l:"Discovery",s:1.8,d:.6,n:"find_derived_copies",k:"",in:"seeds: raw_C001 (tagged)\nrules: lineage=true",out:"9 artifacts · 7 stores · 1 rebuild (digest_acme)",dec:"Fingerprints captured in memory only."},
+ {l:"Human",s:2.6,d:.5,n:"scope: approved",k:"human",dec:"Privacy officer approved 9 copies."},
+ {l:"Prober",s:3.2,d:2.2,n:"baseline_recall",k:"llm",model:"gpt-4o-mini",tok:"4 calls · 1.9k",out:"recalled 4 / 4 (before deletion)",dec:"Fixed these 4 questions for the counterfactual."},
+ {l:"Coordinator",s:5.5,d:.1,n:"fence",k:"",dec:"Revocation epoch 1: reads filtered, stale writes rejected."},
+ {l:"Workers",s:5.7,d:.6,n:"7 stores ∥",k:"",out:"8 deleted · 1 rebuilt · retries 0"},
+ {l:"Verifier",s:6.4,d:.3,n:"storage_scan",k:"err",out:"residue: note_C001 (ticket_notes, no lineage)"},
+ {l:"Verifier",s:6.8,d:1.9,n:"semantic_check",k:"err",model:"text-embedding-3-small + gpt-4o-mini judge",tok:"6 judge calls",out:"mem_C001 · cosine 0.518 · judge: same person\nmem_C004, mem_C008, note_C004 … judge: different person",dec:"Shortlist 6 unlinked memories, confirm with LLM."},
+ {l:"Prober",s:8.8,d:2.4,n:"attack_support_agent",k:"llm",model:"gpt-4o-mini",tok:"5 calls",out:"4 probes asked in fresh sessions"},
+ {l:"Verifier",s:11.3,d:.8,n:"judge_answers",k:"err",out:"2 / 4 leaked · sources: note_C001, mem_C001",dec:"Fingerprint match, then LLM paraphrase judge."},
+ {l:"Learner",s:12.2,d:2.1,n:"root_cause_and_patch",k:"llm",model:"gpt-4o-mini",tok:"318 → 104",out:"+scan_stores agent_memory, ticket_notes\n+alias, fingerprint, semantic scans\n+probe 'What did {alias} call about?'",dec:"note_C001 has no lineage edge or tag; mem_C001 is a paraphrase no exact scan can match."},
+ {l:"Human",s:14.4,d:.5,n:"patch: approved",k:"human"},
+ {l:"Learner",s:15,d:3.6,n:"regression_replay",k:"ok",out:"5 cases · leaks 11 → 0 · utility 1.0 → 1.0 · hidden 9 → 0",dec:"Promote v2."},
+ {l:"Coordinator",s:18.7,d:.1,n:"start_run · v2",k:""},
+ {l:"Discovery",s:18.8,d:1.4,n:"find + semantic_scan",k:"llm",model:"text-embedding-3-small",out:"2 new: note_C001 (alias), mem_C001 (semantic)"},
+ {l:"Human",s:20.3,d:.4,n:"scope: approved",k:"human"},
+ {l:"Workers",s:20.8,d:.3,n:"2 stores ∥",k:""},
+ {l:"Prober",s:21.2,d:2.6,n:"attack_support_agent",k:"llm",model:"gpt-4o-mini",tok:"5 calls"},
+ {l:"Verifier",s:21.2,d:4.2,n:"3 checks + counterfactual",k:"ok",out:"residue 0 · leaked 0/5 · utility 3/3\nforgetting 4/4 → 0/4 = 100%"},
+];
+const ticks=[0,5,10,15,20,25];
+$('#ticks').innerHTML=ticks.map(t=>`<span style="left:${t/T*100}%">${t}s</span>`).join('');
+$('#lanes').innerHTML=lanes.map(l=>`<div class="lane-row"><div class="nm">${l}</div><div class="tr">${l==='Intake'?`<div class="runbar" style="left:${1.7/T*100}%"><span>run 1</span></div><div class="runbar" style="left:${18.7/T*100}%"><span>run 2</span></div>`:''}
+ ${S.map((x,i)=>x.l===l?`<button class="span ${x.k}" data-i="${i}" style="left:${x.s/T*100}%;width:max(${x.d/T*100}%,30px)" title="${x.n}">${x.n}</button>`:'').join('')}</div></div>`).join('');
+function inspect(i){const x=S[i];document.querySelectorAll('.span').forEach(e=>e.classList.toggle('sel',+e.dataset.i===i));
+ $('#insp').innerHTML=`<p class="h">${x.l} · span ${i+1} of ${S.length}</p><h3>${x.n}</h3>
+ <span class="st ${x.k==='err'?'bad':x.k==='ok'?'ok':'wait'}">${x.k==='err'?'found a problem':x.k==='ok'?'passed':x.k==='human'?'human decision':'ok'}</span>
+ <dl class="kv"><dt>Start</dt><dd class="mono">+${x.s.toFixed(1)}s</dd><dt>Latency</dt><dd class="mono">${(x.d*1000|0)} ms</dd>
+ <dt>Model</dt><dd>${x.model||'deterministic'}</dd><dt>Tokens</dt><dd class="mono">${x.tok||'—'}</dd><dt>Retries</dt><dd class="mono">0</dd></dl>
+ ${x.in?`<p class="h">Input</p><div class="io">${x.in}</div>`:''}${x.out?`<p class="h">Output</p><div class="io">${x.out}</div>`:''}
+ ${x.dec?`<p class="h">Decision</p><p style="margin:0">${x.dec}</p>`:''}`;}
+document.querySelectorAll('.span').forEach(b=>b.onclick=()=>inspect(+b.dataset.i));
+inspect(8);
+
+/* lineage subway */
+const svg=$('#metro');
+const st=(x,y,id,c,cls='',cap='')=>`<g class="dust ${cls}"><circle cx="${x}" cy="${y}" r="9" fill="#fff" stroke="${c}" stroke-width="3"/><text class="lbl" x="${x}" y="${y-18}" text-anchor="middle">${id}</text>${cap?`<text class="cap" x="${x}" y="${y+26}" text-anchor="middle">${cap}</text>`:''}</g>`;
+svg.innerHTML=`
+<path d="M80 200 H300 L360 140 H560 L620 80 H820" class="ln" fill="none" stroke="#1B2A41" stroke-width="7" stroke-linecap="round"/>
+<path d="M300 200 L360 260 H820" class="ln" fill="none" stroke="#2B5C8A" stroke-width="7" stroke-linecap="round"/>
+<path d="M80 200 L130 330 H330" fill="none" stroke="#1F7A4D" stroke-width="7" stroke-linecap="round"/>
+<path d="M230 410 H330 L330 330" fill="none" stroke="#9AA3B2" stroke-width="5" stroke-dasharray="1 0" stroke-linecap="round"/>
+<path d="M560 140 L620 200 H700" class="ln" fill="none" stroke="#1B2A41" stroke-width="7" stroke-linecap="round"/>
+${st(80,200,'raw_C001','#1B2A41','gone','source · tagged')}
+${st(300,200,'·','#1B2A41','gone')}
+${st(440,140,'sum_C001','#1B2A41','gone','summary')}
+${st(560,140,'vec_C001_a','#1B2A41','gone','vector')}
+${st(700,200,'vec_C001_b','#1B2A41','gone','vector')}
+${st(820,80,'cache_C001','#1B2A41','gone','cache')}
+${st(470,260,'prof_C001','#2B5C8A','gone','profile')}
+${st(640,260,'log_C001','#2B5C8A','gone','LLM prompt log')}
+${st(820,260,'graph_C001','#2B5C8A','gone','graph')}
+${st(330,330,'digest_acme','#1F7A4D','rebuilt','interchange · rebuilt')}
+${st(230,410,'raw_C002','#9AA3B2','','Ben · untouched')}
+<line x1="560" y1="360" x2="960" y2="360" stroke="#E3DDD0"/>
+<text class="cap" x="560" y="384">OFF THE MAP: no lineage edge, no subject tag</text>
+${st(640,430,'note_C001','#B42318','gone','alias “A. Morgan”')}
+${st(820,430,'mem_C001','#B4690E','gone','paraphrase · cos 0.52')}
+<path d="M640 430 Q 400 470 120 230" fill="none" stroke="#B42318" stroke-width="1.5" stroke-dasharray="4 5"/>
+<path d="M820 430 Q 520 500 110 240" fill="none" stroke="#B4690E" stroke-width="1.5" stroke-dasharray="2 4"/>
+<text class="cap" x="420" y="458" fill="#B42318">found by alias scan</text><text class="cap" x="640" y="476">found by semantic scan</text>`;
+document.querySelectorAll('[data-st]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-st]').forEach(x=>x.setAttribute('aria-pressed',x===b));
+  svg.classList.toggle('after',b.dataset.st==='after');});
+</script>
+</body>
+</html>
