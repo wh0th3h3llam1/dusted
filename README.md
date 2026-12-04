@@ -66,6 +66,7 @@ or own inference to remove the "provider's word" tier entirely.
 | Intake | Parses a deletion request from email / ticket / privacy-platform webhook / contract offboarding | yes (fallback: regex) |
 | Coordinator | Request state machine, fencing, retries, run bookkeeping | no |
 | Discovery | Lineage closure from tagged sources; playbook-driven alias + fingerprint scans for **unlinked** copies; **semantic scan** (OpenAI embeddings shortlist + LLM "same person?" judge) for **paraphrased** memories | embeddings + judge |
+| Scale generator | 100k-person synthetic enterprise + timing harness (`app/scale.py`) | no |
 | Store workers (parallel) | Delete / rebuild / verify per store: raw tickets, summaries, vectors, profiles, cache, LLM logs, graph, ticket notes | no |
 | Prober | Red-teams the live support agent in fresh sessions (templates + LLM-written indirect attack) | yes |
 | Verifier | Storage+search scan, **semantic storage check**, behavior probes (fingerprint + LLM paraphrase judge), utility, **counterfactual forgetting score** (same questions before vs after) | yes |
@@ -97,6 +98,36 @@ learned v2 playbook: VERIFIED, forgetting 4/4 → 0/4 = 100%.
 
 Live demo with the real LLM support agent (gpt-4o-mini): run 1 leaked 2/4 probes through an unlinked ticket note;
 after the Learner's patch (regression replay: 11 → 0 leaks on 5 cases) run 2 was VERIFIED with 0/5 leaks.
+
+## At scale: 100,000 people (`python -m app.scale`, results in `scale_results.json`)
+
+`app/scale.py` generates a seeded synthetic enterprise: **500 companies** (industry, HQ, size, plan, account manager) and
+**100,000 customers** with personal details (age, street address, city/region/country, phone, job, loyalty tier,
+support PIN, relocation). Each customer is fanned out into the agent's memory exactly like the demo: ticket, summary,
+2 vectors, CRM profile, cache, prompt log, knowledge graph, hosted provider file, provider log, and for 8% an agent note
+with no lineage. That is **1,008,947 memory rows and 1,000,000 lineage links in a 708 MB SQLite file**, loaded in ~11 s.
+
+30 random people (a third of them with hidden notes) erased end to end with the learned v2 playbook, offline:
+
+| Step | Median | p95 |
+|---|---|---|
+| Find the person (identity lookup by email) | <1 ms | <1 ms |
+| Find every copy (lineage + alias/fingerprint scans) | 2 ms | 4 ms |
+| Delete (fence + parallel store workers) | 13 ms | 21 ms |
+| Prove (rescan + agent questions + utility) | 144 ms | 294 ms |
+| **End to end** | **224 ms** | **439 ms** |
+
+30/30 VERIFIED, 0 leaks, 0 hidden copies left, 15 unlinked notes found by scans, 30 provider log entries attested
+(not proven). A brute-force scan of every row for one person takes ~3.3 s and still can't tell which copies are theirs.
+Scale fixes this forced: indexes on lineage/tags/tenant, one recursive query for fencing, SQL pre-filter for identity
+lookup, and **common facts (a city) only count next to the person's name** so shared cities don't flag other customers.
+
+**Database.** The prototype uses SQLite (in memory for the demo, a file for the scale test) with the schema in
+`app/world.py`: `artifacts` (every memory copy, by store), `edges` (lineage), `artifact_subjects` (who a source is
+about), `revocations` (fence), `operations`, `spans`, `approvals`, `playbooks`. Each "store" is a logical connector; in
+production the same schema runs on Postgres (lineage + audit) with real connectors to the vector DB, cache, logs and
+provider APIs. Not measured here: the semantic scan (OpenAI embeddings) and the LLM support agent, which add network
+latency per request.
 
 ## 2-minute demo
 

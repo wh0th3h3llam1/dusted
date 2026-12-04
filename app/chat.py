@@ -65,7 +65,14 @@ def resolve(w, query):
     q = query.strip().lower()
     toks = [t for t in re.findall(r"[a-z]+", q) if len(t) > 1]
     cands = []
-    for s in w.q("SELECT * FROM subjects ORDER BY id"):
+    # Pre-filter in SQL (indexed email lookup, or name/alias substrings), then score in Python.
+    if "@" in q:
+        rows = w.q("SELECT * FROM subjects WHERE email=? ORDER BY id", (q,))
+    else:
+        keys = sorted({t[:3] for t in toks if len(t) >= 3}) or [q]
+        cond = " OR ".join("lower(name) LIKE ? OR lower(aliases) LIKE ?" for _ in keys)
+        rows = w.q(f"SELECT * FROM subjects WHERE {cond} ORDER BY id", tuple(v for k in keys for v in (f"%{k}%", f"%{k}%")))
+    for s in rows:
         aliases = json.loads(s["aliases"])
         names = [s["name"].lower()] + [a.lower() for a in aliases]
         first, last = s["name"].lower().split(" ", 1)
@@ -89,7 +96,7 @@ def resolve(w, query):
     cands.sort(key=lambda t: (-t[0], t[1]["id"]))
     out = []
     for score, s, why in cands[:6]:
-        same = [x["id"] for x in w.q("SELECT id FROM subjects WHERE lower(email)=lower(?) AND id!=?", (s["email"], s["id"]))]
+        same = [x["id"] for x in w.q("SELECT id FROM subjects WHERE email=? AND id!=?", (s["email"].lower(), s["id"]))]
         copies = len(policy.lineage_artifacts(w, s["id"]))
         out.append({"id": s["id"], "name": s["name"], "tenant": s["tenant"], "tenant_name": TENANTS[s["tenant"]],
                     "email": _mask_email(s["email"]), "home": f"{s['home']}, {s['region']}", "score": score,

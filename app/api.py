@@ -200,6 +200,12 @@ def eval_get():
     return {"running": STATE["eval_running"], "results": STATE["eval"]}
 
 
+@app.get("/api/scale")
+def scale_get():
+    f = config.ROOT / "scale_results.json"
+    return json.loads(f.read_text()) if f.exists() else None
+
+
 @app.get("/api/chat")
 def chat_get():
     return {"messages": W().chat}
@@ -264,9 +270,9 @@ def request_graph(rid: str):
             nodes.setdefault(x["artifact_id"], {"found_by": "verifier residue" + (" (semantic)" if x.get("semantic") else ""),
                                                 "action": "missed", "run": run["run"]})
         edges += run.get("edges", [])
-    for e in w.q("SELECT parent, child FROM edges"):
-        if e["child"] in nodes or e["parent"] in nodes:
-            edges.append(e)
+    ids = list(nodes)
+    marks = ",".join("?" * len(ids)) or "''"
+    edges += w.q(f"SELECT parent, child FROM edges WHERE parent IN ({marks}) OR child IN ({marks})", (*ids, *ids))
     for e in list(edges):  # context: other people's sources feeding a mixed artifact
         for k in ("parent", "child"):
             if e[k] not in nodes:

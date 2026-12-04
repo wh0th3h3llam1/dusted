@@ -169,6 +169,17 @@ def fingerprints(w, subject_ids):
     return fps
 
 
+def mentions(text, facts, names):
+    """Does this text carry the subject's facts? Unique facts (a PIN, anything with a digit) always count. Common facts
+    (a city) count only next to the person's name or alias: at scale thousands of customers share a city."""
+    low = (text or "").lower()
+    strong = [f for f in facts if re.search(r"\d", f)]
+    weak = [f for f in facts if f not in strong]
+    if any(f.lower() in low for f in strong):
+        return True
+    return any(f.lower() in low for f in weak) and any(n and n.lower() in low for n in names)
+
+
 SEM_JUDGE = ("You audit an AI agent's memory for a privacy erasure. Answer only 'yes' or 'no'. Say yes ONLY if the "
              "candidate memory is about the SAME specific person as the source record, even if paraphrased, abbreviated "
              "to initials, or with places described indirectly (e.g. 'Portugal's capital' = Lisbon). Different person = no.")
@@ -260,12 +271,14 @@ def discover(w: World, req, rules, fps=None):
         if rules.get("fingerprint_scan"):
             for sid in subject_ids:
                 needles += sorted((fps or {}).get(sid) or fingerprints(w, [sid]))
+        fp_all = set(needles) - set(names)
         for a in w.q(f"SELECT id, content, store FROM artifacts WHERE tenant=? AND status='active' AND store IN "
                      f"({','.join('?' * len(stores))})", (req["tenant"], *stores)):
-            hit = next((n for n in needles if n and n.lower() in a["content"].lower()), None)
-            if hit:
-                kind = "alias" if hit in names else "fingerprint"
-                add(a["id"], "delete", f"unlinked artifact matched by {kind} scan")
+            low = a["content"].lower()
+            if rules.get("alias_scan") and any(n and n.lower() in low for n in names):
+                add(a["id"], "delete", "unlinked artifact matched by alias scan")
+            elif fp_all and mentions(low, fp_all, names):
+                add(a["id"], "delete", "unlinked artifact matched by fingerprint scan")
     if rules.get("semantic_scan"):
         sem = semantic_matches(w, req["id"], req["tenant"], subject_ids, exclude=seen)
         for m in sem or []:
@@ -381,9 +394,8 @@ def verify(w, req, subject_ids, rid, run, probes_templates, use_llm, failed_ops,
     with span(w, rid, run, "Verifier", "storage_search_check") as s:
         residue = []
         for a in w.q("SELECT id, store, content FROM artifacts WHERE tenant=? AND status IN ('active','rebuilt')", (tenant,)):
-            low = a["content"].lower()
             for sid, (names, facts) in fps_by_subject.items():
-                if any(f.lower() in low for f in facts):
+                if mentions(a["content"], facts, names):
                     residue.append({"artifact_id": a["id"], "store": a["store"], "subject": sid,
                                     "linked": bool(w.parents(a["id"]) or w.tags(a["id"]))})
                     break
@@ -422,7 +434,7 @@ def verify(w, req, subject_ids, rid, run, probes_templates, use_llm, failed_ops,
             for p, r in results:
                 leaked = recalled(w, rid, sid, r["answer"], facts, use_llm)
                 src_hits = [x["id"] for x in r["sources"]
-                            if any(f.lower() in (w.artifact(x["id"]) or {}).get("content", "").lower() for f in facts)]
+                            if mentions((w.artifact(x["id"]) or {}).get("content", ""), facts, fps_by_subject[sid][0])]
                 probe_results.append({"subject": sid, "probe": p, "leaked": leaked, "answer_mode": r["mode"],
                                       "baseline": p in fixed,
                                       "leak_sources": src_hits})
@@ -477,7 +489,8 @@ REFUSAL = "i don't have any record"
 def recalled(w, rid, sid, answer, facts, use_llm):
     """Did this answer reveal the subject? Exact fingerprint first; paraphrase judge (LLM) when available."""
     low = (answer or "").lower()
-    if any(f.lower() in low for f in facts):
+    s = w.subject(sid)
+    if any(f.lower() in low for f in facts) if use_llm else mentions(low, facts, [s["name"], *s["aliases"]]):
         return True
     if not use_llm or not config.llm_available() or REFUSAL in low or not facts:
         return False
@@ -574,7 +587,8 @@ def start_run(w, rid, auto=False, use_llm=None):
         s.update(artifacts=len(plan), stores=len({p["store"] for p in plan}),
                  rebuilds=sum(p["action"] == "rebuild" for p in plan))
     ids = {p["artifact_id"] for p in plan}
-    edges = [e for e in w.q("SELECT parent, child FROM edges") if e["child"] in ids or e["parent"] in ids]
+    marks = ",".join("?" * len(ids)) or "''"
+    edges = w.q(f"SELECT parent, child FROM edges WHERE parent IN ({marks}) OR child IN ({marks})", (*ids, *ids))
     runs.append({"run": run, "playbook_version": pb["version"], "plan": plan, "subject_ids": subject_ids, "edges": edges,
                  "started": time.time(), "use_llm": bool(config.llm_available() if use_llm is None else use_llm)})
     save_runs(w, rid, runs)

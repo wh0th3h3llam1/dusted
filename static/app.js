@@ -446,6 +446,19 @@ async function renderBench() {
     <table class="t"><thead><tr><th>Approach</th><th class="r">Questions leaked</th><th></th><th class="r">Copies left</th><th class="r">Hidden left</th><th class="r">Held by provider</th><th class="r">Others served</th></tr></thead><tbody>${rows}</tbody></table>
     <p class="faint" style="font-size:12.5px;margin-top:12px">“Held by provider” counts facts in provider request logs: deletion is requested and attested, never claimed as proven. Generated ${esc(res.generated_at)} in ${res.wall_seconds}s. ${esc(res.note)}</p></div>`;
   $('#runEval').onclick = runEval;
+  const sc = await api('/api/scale').catch(() => null);
+  if (sc) el.insertAdjacentHTML('beforeend', scaleHTML(sc));
+}
+function scaleHTML(sc) {
+  const d = sc.dataset, t = sc.timing_s, n = x => Number(x).toLocaleString('en-US');
+  const ms = v => v < 0.001 ? '<1 ms' : v < 1 ? Math.round(v * 1000) + ' ms' : v.toFixed(2) + ' s';
+  const bar = (label, k, hint) => `<li><span>${label}<em>${hint}</em></span><div class="pbar"><i style="width:${Math.max(2, t[k].p50 / t.total_s.p50 * 100)}%"></i></div><b class="num">${ms(t[k].p50)}</b><span class="num faint">p95 ${ms(t[k].p95)}</span></li>`;
+  return `<div class="panel scale"><div class="panel-head"><div><h3>At scale: ${n(d.people)} people, ${n(d.companies)} companies</h3>
+    <p class="lede">Synthetic customers with personal details (age, address, phone, job, loyalty tier, support PIN) and company accounts, fanned out into ${n(d.artifacts)} agent-memory rows and ${n(d.edges)} lineage links. Database: ${esc(sc.database)}, ${d.db_mb} MB, loaded in ${d.load_seconds}s.</p></div></div>
+    <div class="scale-k"><div><b class="num">${sc.verified}/${sc.cases}</b><span>people erased and verified</span></div><div><b class="num">${ms(t.total_s.p50)}</b><span>median end to end</span></div>
+      <div><b class="num">${ms(t.find_s.p50)}</b><span>to find every copy</span></div><div><b class="num">${sc.leaks_after}</b><span>leaks after</span></div></div>
+    <ul class="progress timing">${bar('Find the person', 'resolve_s', 'identity lookup by email')}${bar('Find every copy', 'find_s', 'lineage + scans')}${bar('Delete', 'delete_s', 'fence + parallel workers')}${bar('Prove', 'verify_s', 'rescan + agent questions')}</ul>
+    <p class="faint" style="font-size:12.5px;margin:12px 0 0">Median ${sc.copies_found.p50} copies per person; ${sc.unlinked_found} unlinked notes found by scans, ${sc.hidden_left} hidden copies left, ${sc.provider_attested} provider log entries attested. A brute-force scan of every row for one person takes ${ms(sc.naive_full_scan_s)}, and still can't tell which copies came from them. ${esc(sc.playbook)}. Generated ${esc(sc.generated_at)}.</p></div>`;
 }
 async function runEval() { await api('/api/eval/run', {}); $('#runEval').textContent = 'Running…'; const iv = setInterval(async () => { const r = await api('/api/eval'); if (!r.running) { clearInterval(iv); renderBench(); } }, 2000); }
 

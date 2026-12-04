@@ -172,3 +172,19 @@ def test_third_party_copies_get_honest_proof_levels():
     assert w.artifact("vlog_C001")["status"] == "vendor_hold"
     ev = agents.evidence(w, rid)
     assert {c["level"] for c in ev["third_party"]["copies"]} == {"checked", "attested"}
+
+
+def test_scale_world_erases_without_touching_people_who_share_a_city(tmp_path):
+    from app import scale
+    from app.evals import derive_v2, _set_playbook
+    w, stats = scale.generate(str(tmp_path / "s.db"), people=400, companies=4)
+    assert stats["artifacts"] > 4000
+    rules, probes, _ = derive_v2()
+    _set_playbook(w, rules, probes)
+    rid = _request(w, "P000001")
+    agents.start_run(w, rid, auto=True, use_llm=False)
+    req = agents.get_request(w, rid)
+    assert req["state"] == "VERIFIED"
+    plan = req["runs"][-1]["plan"]
+    assert all(p["artifact_id"].endswith(("P000001", "P000001_a", "P000001_b")) for p in plan)  # nobody else deleted
+    w.conn.close()

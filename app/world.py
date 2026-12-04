@@ -34,8 +34,21 @@ CREATE TABLE spans(id INTEGER PRIMARY KEY AUTOINCREMENT, trace_id TEXT, run INTE
 CREATE TABLE playbooks(version INTEGER PRIMARY KEY, rules TEXT, probes TEXT, status TEXT, note TEXT,
   created_at REAL);
 CREATE TABLE oracle(artifact_id TEXT, subject_id TEXT);
+CREATE TABLE companies(id TEXT PRIMARY KEY, name TEXT, industry TEXT, hq TEXT, employees INTEGER, plan TEXT);
 CREATE TABLE patches(id TEXT PRIMARY KEY, request_id TEXT, from_version INTEGER, rules TEXT, probes TEXT,
   rca TEXT, status TEXT, regression TEXT, created_at REAL);
+"""
+# Indexes: lineage walks, subject tags and per-tenant scans stay fast at 100k+ people / 1M+ memory rows.
+INDEXES = """
+CREATE INDEX IF NOT EXISTS ix_edges_parent ON edges(parent);
+CREATE INDEX IF NOT EXISTS ix_edges_child ON edges(child);
+CREATE INDEX IF NOT EXISTS ix_tags_subject ON artifact_subjects(subject_id);
+CREATE INDEX IF NOT EXISTS ix_tags_artifact ON artifact_subjects(artifact_id);
+CREATE INDEX IF NOT EXISTS ix_art_tenant ON artifacts(tenant, status);
+CREATE INDEX IF NOT EXISTS ix_subj_email ON subjects(email);
+CREATE INDEX IF NOT EXISTS ix_subj_name ON subjects(name);
+CREATE INDEX IF NOT EXISTS ix_ops_req ON operations(request_id);
+CREATE INDEX IF NOT EXISTS ix_spans_trace ON spans(trace_id);
 """
 
 TENANTS = {"acme": "Acme Corp", "globex": "Globex Inc"}
@@ -129,7 +142,7 @@ def parse_raw(content: str):
 class World:
     """One isolated environment (demo world, or a scratch world per eval case)."""
 
-    def __init__(self, path: str = ":memory:"):
+    def __init__(self, path: str = ":memory:", seed_demo: bool = True):
         self.conn = sqlite3.connect(path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.lock = threading.RLock()
@@ -140,9 +153,12 @@ class World:
         self.chat = []  # operator chat transcript (cards reference request ids)
         self.src_text = {}  # request_id -> {subject_id: source text}; in-memory only, for semantic matching
         self.fps = {}  # request_id -> {subject_id: fingerprints}; in-memory only, never persisted
+        self._fence = None  # cached set of fenced artifact ids, invalidated on lineage/revocation writes
         with self.lock:
             self.conn.executescript(SCHEMA)
-        seed(self)
+            self.conn.executescript(INDEXES)
+        if seed_demo:
+            seed(self)
 
     # ---------- db helpers ----------
     def q(self, sql, args=()):
@@ -154,6 +170,8 @@ class World:
         return r[0] if r else None
 
     def x(self, sql, args=()):
+        if self._fence is not None and any(t in sql for t in ("edges", "revocations", "artifact_subjects")):
+            self._fence = None
         with self.lock:
             cur = self.conn.execute(sql, args)
             self.conn.commit()
@@ -197,9 +215,18 @@ class World:
     def revoked(self):
         return {r["subject_id"] for r in self.q("SELECT subject_id FROM revocations")}
 
+    def fenced_ids(self):
+        """Every artifact whose lineage includes a revoked subject, in one recursive query (cached)."""
+        if self._fence is None:
+            self._fence = {r["id"] for r in self.q(
+                "WITH RECURSIVE f(id) AS (SELECT artifact_id FROM artifact_subjects WHERE subject_id IN "
+                "(SELECT subject_id FROM revocations) UNION SELECT e.child FROM edges e JOIN f ON e.parent=f.id) "
+                "SELECT id FROM f")}
+        return self._fence
+
     def fenced(self, aid, revoked=None):
         revoked = self.revoked() if revoked is None else revoked
-        return bool(revoked and self.lineage_subjects(aid) & revoked)
+        return bool(revoked) and aid in self.fenced_ids()
 
     # ---------- writes (with non-revival gate) ----------
     def write_artifact(self, aid, tenant, store, content, parents=(), subjects=(), gate=True):
