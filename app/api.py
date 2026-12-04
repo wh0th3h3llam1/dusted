@@ -14,7 +14,50 @@ from . import scale as scale_mod
 from .world import TENANTS, World, support_answer
 
 app = FastAPI(title="Dusted")
-STATE = {"w": World(), "eval": None, "eval_running": False}
+STATE = {"sid": None, "worlds": {}, "eval": None, "eval_running": False}
+
+# ---------------- sessions: every demo run gets a unique id and is kept on disk, so it can be reopened later ----
+SESS_DIR = config.ROOT / "data" / "sessions"
+SESS_DIR.mkdir(parents=True, exist_ok=True)
+_ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def _new_sid() -> str:
+    import secrets
+    while True:
+        sid = time.strftime("%m%d") + "-" + "".join(secrets.choice(_ALPHA) for _ in range(4))
+        if not (SESS_DIR / f"{sid}.db").exists():
+            return sid
+
+
+def _open_world(sid) -> World:
+    if sid not in STATE["worlds"]:
+        db = SESS_DIR / f"{sid}.db"
+        fresh = not db.exists()
+        w = World(str(db), seed_demo=fresh)
+        try:
+            w.chat = json.loads((SESS_DIR / f"{sid}.chat.json").read_text())
+        except Exception:  # noqa: BLE001
+            w.chat = []
+        if fresh:
+            (SESS_DIR / f"{sid}.meta.json").write_text(json.dumps({"id": sid, "created_at": time.time()}))
+        STATE["worlds"][sid] = w
+    return STATE["worlds"][sid]
+
+
+def new_session() -> str:
+    sid = _new_sid()
+    _open_world(sid)
+    STATE["sid"] = sid
+    return sid
+
+
+def save_chat():
+    if STATE["sid"]:
+        (SESS_DIR / f"{STATE['sid']}.chat.json").write_text(json.dumps(W().chat))
+
+
+new_session()
 try:
     STATE["eval"] = json.loads((config.ROOT / "eval_results.json").read_text())
 except Exception:  # noqa: BLE001
@@ -31,7 +74,7 @@ def scale_db_path() -> str:
 
 
 def W() -> World:
-    return STATE["w"]
+    return STATE["worlds"][STATE["sid"]]
 
 
 class IntakeIn(BaseModel):
@@ -81,6 +124,7 @@ def state():
     spans = w.q("SELECT status FROM spans")
     done = [r for r in reqs if r["state"] in ("VERIFIED",)]
     return {
+        "session": STATE["sid"],
         "llm": {"available": config.llm_available(), "model": config.MODEL, "last_error": config.LAST_ERROR["msg"]},
         "telem": "TELEM_API_KEY present but no documented integration found; not used",
         "playbook": {"version": pb["version"], "rules": pb["rules"], "probes": pb["probes"], "note": pb["note"]},
@@ -190,8 +234,37 @@ def failure(body: FailIn):
 
 @app.post("/api/demo/reset")
 def reset():
-    STATE["w"] = World()
-    return {"ok": True}
+    """Start a fresh session. The previous one stays on disk and in /api/sessions."""
+    return {"ok": True, "session": new_session()}
+
+
+@app.get("/api/sessions")
+def sessions():
+    out = []
+    for m in sorted(SESS_DIR.glob("*.meta.json"), key=lambda f: f.stat().st_mtime, reverse=True)[:40]:
+        meta = json.loads(m.read_text())
+        sid = meta["id"]
+        try:
+            w = _open_world(sid)
+            reqs = w.q("SELECT id, state, subject_id, scope FROM requests ORDER BY created_at")
+        except Exception:  # noqa: BLE001
+            continue
+        first = next((x["text"] for x in w.chat if x["role"] == "user"), None)
+        if not reqs and not first and sid != STATE["sid"]:
+            continue  # never used: keep the history readable
+        out.append({"id": sid, "created_at": meta["created_at"], "requests": len(reqs),
+                    "verified": sum(r["state"] == "VERIFIED" for r in reqs), "first": first,
+                    "current": sid == STATE["sid"]})
+    return {"current": STATE["sid"], "sessions": out}
+
+
+@app.post("/api/sessions/{sid}/open")
+def open_session(sid: str):
+    if not (SESS_DIR / f"{sid}.db").exists():
+        raise HTTPException(404, "unknown session")
+    _open_world(sid)
+    STATE["sid"] = sid
+    return {"session": sid}
 
 
 @app.post("/api/eval/run")
@@ -240,6 +313,8 @@ def scale_build():
             if os.path.exists(path):
                 t0 = time.time()
                 w = World(path, seed_demo=False)
+                for c in w.q("SELECT id, name FROM companies"):
+                    TENANTS[c["id"]] = c["name"]
                 stats = {"people": w.one("SELECT COUNT(*) c FROM subjects")["c"],
                          "companies": w.one("SELECT COUNT(*) c FROM companies")["c"],
                          "artifacts": w.one("SELECT COUNT(*) c FROM artifacts")["c"],
@@ -251,6 +326,7 @@ def scale_build():
             evals._set_playbook(w, rules, probes)
             SCALE["w"] = w
             SCALE["stats"] = stats
+            _scale_counts(w)
         except Exception as e:  # noqa: BLE001
             SCALE["error"] = str(e)
         finally:
@@ -258,6 +334,53 @@ def scale_build():
 
     threading.Thread(target=go, daemon=True).start()
     return {"building": True}
+
+
+def _scale_counts(w):
+    rows = w.q("SELECT store, status, COUNT(*) n FROM artifacts GROUP BY store, status")
+    by = {}
+    for r in rows:
+        b = by.setdefault(r["store"], {"store": r["store"], "active": 0, "removed": 0})
+        b["active" if r["status"] in ("active", "rebuilt") else "removed"] += r["n"]
+    SCALE["counts"] = sorted(by.values(), key=lambda b: -(b["active"] + b["removed"]))
+    return SCALE["counts"]
+
+
+@app.get("/api/data/summary")
+def data_summary():
+    w = SCALE["w"]
+    path = scale_db_path()
+    base = {"path": path, "in_git": False, "ready": w is not None, "building": SCALE["building"], "error": SCALE["error"],
+            "size_mb": round(sum(os.path.getsize(path + x) for x in ("", "-wal") if os.path.exists(path + x)) / 1e6, 1)
+            if os.path.exists(path) else None}
+    if not w:
+        return base
+    counts = SCALE.get("counts") or _scale_counts(w)
+    erased = w.q("SELECT r.subject_id id, s.name, s.tenant, r.state, r.updated_at FROM requests r JOIN subjects s "
+                 "ON s.id=r.subject_id WHERE r.id LIKE 'EVAL-%' ORDER BY r.updated_at DESC LIMIT 12")
+    for e in erased:
+        e["company"] = TENANTS.get(e["tenant"], e["tenant"])
+    return {**base, "people": SCALE["stats"]["people"], "companies": SCALE["stats"]["companies"],
+            "rows_active": sum(c["active"] for c in counts), "rows_removed": sum(c["removed"] for c in counts),
+            "by_store": counts, "erased": erased,
+            "erased_total": w.one("SELECT COUNT(*) c FROM requests WHERE id LIKE 'EVAL-%'")["c"]}
+
+
+@app.get("/api/data/people")
+def data_people(q: str = "", page: int = 0, size: int = 25):
+    w = SCALE["w"]
+    if not w:
+        raise HTTPException(409, "dataset not loaded yet")
+    size = max(5, min(size, 100))
+    where, args = "", ()
+    if q.strip():
+        where, args = "WHERE s.name LIKE ? OR s.email LIKE ? OR s.id=?", (f"%{q.strip()}%", f"%{q.strip()}%", q.strip().upper())
+    total = w.one(f"SELECT COUNT(*) c FROM subjects s {where}", args)["c"]
+    rows = w.q(f"SELECT s.id, s.tenant, s.name, s.email, s.age, s.home, s.country, r.state FROM subjects s "
+               f"LEFT JOIN requests r ON r.id='EVAL-'||s.id {where} ORDER BY s.id LIMIT ? OFFSET ?", (*args, size, page * size))
+    for r in rows:
+        r["company"] = TENANTS.get(r["tenant"], r["tenant"])
+    return {"total": total, "page": page, "size": size, "rows": rows}
 
 
 @app.get("/api/scale/people")
@@ -321,6 +444,7 @@ def scale_erase(body: ScaleSubjectIn):
     agents.start_run(w, rid, auto=True, use_llm=False)
     took = round(time.time() - t0, 3)
     req = agents.get_request(w, rid)
+    _scale_counts(w)
     ans = support_answer(w, SCALE_PROBE.format(name=s["name"]), s["tenant"], use_llm=False)
     return {"request_id": rid, "took_s": took, "state": req["state"],
             "artifacts": _scale_artifacts(w, sid), "answer": ans["answer"], "pin": pin,
@@ -337,6 +461,7 @@ def chat_post(body: ChatIn):
     if not body.text.strip():
         raise HTTPException(400)
     chat.handle(W(), body.text.strip()[:600])
+    save_chat()
     return {"messages": W().chat}
 
 
@@ -344,7 +469,9 @@ def chat_post(body: ChatIn):
 def chat_select(body: SelectIn):
     if not body.subject_ids:
         raise HTTPException(400, "choose at least one profile")
-    return {"request_ids": chat.select(W(), body.subject_ids, body.msg_id), "messages": W().chat}
+    ids = chat.select(W(), body.subject_ids, body.msg_id)
+    save_chat()
+    return {"request_ids": ids, "messages": W().chat}
 
 
 def _depths(nodes, edges):
@@ -421,3 +548,8 @@ app.mount("/static", StaticFiles(directory=str(config.ROOT / "static")), name="s
 @app.get("/")
 def index():
     return FileResponse(str(config.ROOT / "static" / "index.html"))
+
+
+@app.on_event("startup")
+def _autoload_scale():
+    scale_build()  # load data/scale.db in the background so the Data tab is ready

@@ -78,6 +78,7 @@ function renderTop() {
   else if (pending) { text = `${plural(pending, 'decision')} waiting on you`; cls = 'wait'; }
   else if (live) text = `${live.id} · ${STATE_TEXT[live.state] || live.state}`;
   $('#island').className = 'island ' + cls; $('#islandText').textContent = text;
+  if (st.session && $('#sessId').textContent !== st.session) { $('#sessId').textContent = st.session; if (location.hash.slice(1) !== st.session) history.replaceState(null, '', '#' + st.session); }
   const orb = cls === 'busy' ? (Orb.VERB[live?.state] || 'working') : cls === 'wait' ? 'breathing' : '';
   const ic = $('#islandIc');
   if (ic._k !== orb) { ic._k = orb; ic.innerHTML = orb ? Orb.html(orb, 20, text, true) : '<span class="pulse"></span>'; Orb.scan(ic); }
@@ -168,7 +169,13 @@ document.addEventListener('click', async e => {
   else if (t.dataset.trace) show('trace');
   else if (t.dataset.back) show('work');
   else if (t.dataset.step !== undefined) { S.pin = { rid: S.sel, idx: +t.dataset.step, key: stateKey(S.detail.request) }; renderCase(true); }
-  else if (t.dataset.act) { const k = t.dataset.act; S.open.has(k) ? S.open.delete(k) : S.open.add(k); S.view === 'trace' ? renderTrace() : renderCase(); }
+  else if (t.dataset.act) {
+    const k = t.dataset.act, bar = t.classList.contains('tl-bar');
+    if (bar) { S.open.add(k); S.traceFocus = k; } else S.open.has(k) ? S.open.delete(k) : S.open.add(k);
+    S.view === 'trace' ? renderTrace() : renderCase();
+  }
+  else if (t.dataset.sess) openSession(t.dataset.sess);
+  else if (t.dataset.page !== undefined) { D.page = +t.dataset.page; loadDataTable(); }
   else if (t.dataset.scalePick) pickScalePerson(t.dataset.scalePick);
   else if (t.dataset.scaleErase) eraseScalePerson(t.dataset.scaleErase);
 });
@@ -346,23 +353,69 @@ function traceRow(s) {
       <span class="what">${esc(sentence(s))}</span><span class="dur num">${dur}</span></button>
     ${open ? `<div class="more">${model ? `<div><span class="faint">Model</span> ${esc(model)}</div>` : ''}<pre class="io">${esc(JSON.stringify(s.attrs || {}, null, 2))}</pre><div class="faint">Spans keep ids, counts and decisions only, never deleted content.</div></div>` : ''}</li>`;
 }
+/* Timeline: one lane per agent, one bar per step. Human waits would dwarf the agents' millisecond work, so idle
+   gaps longer than GAP are compressed and labelled with how long they really were. */
+const fmtDur = d => d < 1 ? Math.max(1, Math.round(d * 1000)) + ' ms' : d < 90 ? d.toFixed(1) + ' s' : Math.round(d / 60) + ' min';
+function traceChartHTML(spans) {
+  const now = Date.now() / 1000, GAP = 0.25;
+  const iv = spans.map(s => [s.start, s.end || now]).sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  iv.forEach(([a, b]) => { const m = merged[merged.length - 1]; if (m && a <= m[1]) m[1] = Math.max(m[1], b); else merged.push([a, b]); });
+  let c = 0; const anchors = [], breaks = [];
+  merged.forEach(([a, b], i) => {
+    anchors.push({ a, b, c }); c += b - a;
+    const nx = merged[i + 1];
+    if (nx) { const g = nx[0] - b; if (g > GAP) breaks.push({ c: c + GAP / 2, real: g }); c += Math.min(g, GAP); }
+  });
+  const total = Math.max(c, 1e-6);
+  const cx = t => { let k = anchors[0]; for (const x of anchors) if (x.a <= t) k = x; return k.c + Math.min(Math.max(t - k.a, 0), k.b - k.a) + (t > k.b ? Math.min(t - k.b, GAP) : 0); };
+  const pct = v => (v / total * 100).toFixed(3) + '%';
+  const laneOf = s => s.agent.startsWith('Worker') ? 'Store workers' : s.agent;
+  const lanes = [...new Set(spans.map(laneOf))];
+  const work = spans.filter(s => s.agent !== 'Human' && s.end).reduce((a, s) => a + (s.end - s.start), 0);
+  const waited = breaks.reduce((a, b) => a + b.real, 0);
+  const errs = spans.filter(s => s.status === 'error').length;
+  const rows = lanes.map(l => `<div class="tl-row"><div class="tl-lab">${esc(l)}</div><div class="tl-track">${spans.filter(s => laneOf(s) === l).map(s => {
+    const x0 = cx(s.start), x1 = cx(s.end || now), cls = s.status === 'error' ? 'err' : s.agent === 'Human' ? 'human' : !s.end ? 'run' : '';
+    const tip = `<b>${esc(s.agent)}</b>${esc(sentence(s))}<br>${s.end ? fmtDur(s.end - s.start) : 'running'}`;
+    return `<button class="tl-bar ${cls}" style="left:${pct(x0)};width:${pct(x1 - x0)}" data-act="tr${s.id}" data-tip="${esc(tip)}" aria-label="${esc(s.agent + ': ' + sentence(s))}"></button>`;
+  }).join('')}</div></div>`).join('');
+  const marks = breaks.map(b => `<div class="tl-gap" style="left:${pct(b.c)}"><span>${fmtDur(b.real)}</span></div>`).join('');
+  return `<div class="kpis tl-kpis"><div class="kpi"><div class="v num">${spans.length}</div><div class="l">agent steps</div></div>
+      <div class="kpi"><div class="v num">${lanes.length}</div><div class="l">agents involved</div></div>
+      <div class="kpi"><div class="v num">${fmtDur(work)}</div><div class="l">agent compute time</div></div>
+      <div class="kpi"><div class="v num">${fmtDur(waited)}</div><div class="l">waiting on people</div></div>
+      <div class="kpi"><div class="v num">${errs}</div><div class="l">${errs === 1 ? 'check that failed' : 'checks that failed'}</div></div></div>
+    <section class="panel tl"><div class="panel-head"><div><h3>Who did what, when</h3><p class="lede">One lane per agent, time runs left to right. Long waits are squeezed and marked with how long they really took. Hover a bar for details, click it to open the step below.</p></div>
+      <div class="legend tl-legend"><span><i class="lg-agent"></i>Agent step</span><span><i class="lg-human"></i>Human decision</span><span><i class="lg-err"></i>Failed check</span></div></div>
+      <div class="tl-body"><div class="tl-gaps">${marks}</div>${rows}</div></section>`;
+}
 function renderTrace() {
   const el = $('#trace');
   if (!S.sel || !S.detail) {
     el.innerHTML = `<div class="empty"><h1>No case open</h1><p>Open a case from the Workspace tab, then come back here for its full trace.</p>
-      <button class="btn primary" data-back>Go to Workspace</button></div>`;
+      <button class="btn primary" data-back="1">Go to Workspace</button></div>`;
     return;
   }
   const r = S.detail.request;
   const steps = STEPS[r.scope === 'policy' ? 'policy' : 'erase'];
   const spans = (S.detail.spans || []).slice().sort((a, b) => a.start - b.start);
   const byPhase = steps.map((name, i) => ({ name, rows: spans.filter(s => PHASE(s) === i) }));
+  const chart = spans.length ? traceChartHTML(spans) : '';
   const html = `<header class="case-head"><div><h1>Full trace</h1><div class="sub"><span class="id">${esc(r.id)}</span> · ${plural(spans.length, 'agent step')}, oldest first</div></div>
-      <div class="acts">${badge(r.state)}<button class="btn ghost sm" data-back>← Back to case</button>${r.scope !== 'policy' ? `<a class="btn ghost sm" href="/api/requests/${r.id}/evidence" download>Evidence file</a>` : ''}</div></header>
+      <div class="acts">${badge(r.state)}<button class="btn ghost sm" data-back="1">← Back to case</button>${r.scope !== 'policy' ? `<a class="btn ghost sm" href="/api/requests/${r.id}/evidence" download>Evidence file</a>` : ''}</div></header>
+    ${chart}
     ${byPhase.map(p => p.rows.length ? `<div class="acts-h">${esc(p.name)}</div><ul class="activity">${p.rows.map(traceRow).join('')}</ul>` : '').join('')}
     ${spans.length ? '' : '<p class="faint">No agent activity recorded yet.</p>'}`;
   if (el._h !== html) { el.innerHTML = html; el._h = html; Orb.scan(el); }
+  if (S.traceFocus) { const b = el.querySelector(`.act button[data-act="${S.traceFocus}"]`); S.traceFocus = null; if (b) b.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' }); }
 }
+document.addEventListener('mouseover', e => {
+  const b = e.target.closest('[data-tip]'), tip = $('#tip');
+  if (!b) { if (tip._own) { tip.classList.remove('on'); tip._own = false; } return; }
+  tip.innerHTML = b.dataset.tip; tip._own = true; tip.classList.add('on');
+  const r = b.getBoundingClientRect(); tip.style.left = Math.min(r.left, innerWidth - 320) + 'px'; tip.style.top = (r.bottom + 8) + 'px';
+});
 
 /* ---- erasure steps ---- */
 function eraseStep(r, idx) {
@@ -521,9 +574,59 @@ async function renderBench() {
   $('#runEval').onclick = runEval;
   const sc = await api('/api/scale').catch(() => null);
   if (sc) el.insertAdjacentHTML('beforeend', scaleHTML(sc));
-  el.insertAdjacentHTML('beforeend', '<div class="panel" id="scaleLive"></div>');
-  renderScaleLive();
+  el.insertAdjacentHTML('beforeend', `<p class="faint" style="font-size:12.5px">To browse and erase the real 100k records live, open the <button class="link" data-view="data">Data tab</button>.</p>`);
 }
+
+/* ---------------- Data tab: the real 100k-person database, live ---------------- */
+const D = { page: 0, q: '', timer: null };
+async function renderData() {
+  const el = $('#data');
+  const sm = await api('/api/data/summary').catch(() => null); if (!sm) return;
+  if (!sm.ready) {
+    el.innerHTML = `<div class="panel"><h3>The 100k-person dataset</h3><p class="lede">${sm.error ? 'Could not load: ' + esc(sm.error) : `${Orb.html('working', 20)} Loading <span class="id">${esc(sm.path)}</span>${sm.size_mb ? '' : ': first run generates 100,000 people and about 1M rows, roughly 15 seconds'}…`}</p></div>`;
+    Orb.scan(el); clearTimeout(D.timer); if (!sm.error) D.timer = setTimeout(() => S.view === 'data' && renderData(), 1500); return;
+  }
+  if (!el.querySelector('#dKpis')) {
+    el.innerHTML = `<div class="panel"><div class="panel-head"><div><h3>The real dataset: ${Number(sm.people).toLocaleString('en-US')} people</h3>
+        <p class="lede">Every record below is a row in <span class="id">${esc(sm.path)}</span> (${sm.size_mb} MB on this machine). It is not in git: <span class="id">data/</span> is gitignored and the file is far over GitHub's 100 MB limit. <span class="id">python -m app.scale</span> rebuilds the same seeded data anywhere. Erasing someone here runs the full agent pipeline against this file and the numbers update live.</p></div></div>
+        <div class="kpis" id="dKpis" style="margin:4px 0 0"></div></div>
+      <div class="data-grid"><div>
+        <div class="panel"><div class="panel-head"><div><h3>Records</h3><p class="lede" id="dCount">&nbsp;</p></div></div>
+          <div class="box" style="margin-bottom:10px"><input id="dQ" placeholder="Filter by name, email or id (e.g. P012345)" aria-label="Filter records" autocomplete="off"></div>
+          <div class="tscroll"><table class="t dt" id="dTable"></table></div><div class="pager" id="dPager"></div></div>
+        <div class="panel"><h3>Rows by store</h3><p class="lede">Each person fans out into about 10 rows across the agent's memory. Removed counts rise as you erase.</p><table class="t" id="dStores"></table></div>
+      </div><div class="data-side">
+        <div class="panel" id="dPerson"><h3>Pick a record</h3><p class="lede" style="margin:4px 0 0">Click any row to see exactly what the database holds about that person, then erase them.</p><div id="scalePerson"></div></div>
+        <div class="panel"><h3>Erased from this file</h3><div id="dErased"></div></div>
+      </div></div>`;
+    $('#dQ').oninput = debounce(() => { D.q = $('#dQ').value.trim(); D.page = 0; loadDataTable(); }, 220);
+    loadDataTable();
+  }
+  dataSummary(sm);
+  clearTimeout(D.timer); D.timer = setTimeout(() => S.view === 'data' && renderData(), 3000);
+}
+function dataSummary(sm) {
+  const n = x => Number(x).toLocaleString('en-US');
+  $('#dKpis').innerHTML = `<div class="kpi"><div class="v num">${n(sm.people)}</div><div class="l">people</div></div>
+    <div class="kpi"><div class="v num">${n(sm.companies)}</div><div class="l">companies</div></div>
+    <div class="kpi"><div class="v num">${n(sm.rows_active)}</div><div class="l">memory rows stored</div></div>
+    <div class="kpi"><div class="v num">${n(sm.rows_removed)}</div><div class="l">rows removed or held</div></div>
+    <div class="kpi"><div class="v num">${n(sm.erased_total)}</div><div class="l">people erased</div></div>`;
+  $('#dStores').innerHTML = `<thead><tr><th>Store</th><th class="r">Stored</th><th class="r">Removed</th></tr></thead><tbody>${sm.by_store.map(b => `<tr><td>${esc(STORE[b.store] || b.store)}${VENDOR.has(b.store) ? ' <span class="tag amber">third party</span>' : ''}</td><td class="r num">${n(b.active)}</td><td class="r num ${b.removed ? 'rm' : 'faint'}">${n(b.removed)}</td></tr>`).join('')}</tbody>`;
+  $('#dErased').innerHTML = sm.erased.length ? `<ul class="erased">${sm.erased.map(x => `<li><button data-scale-pick="${x.id}"><span class="id">${x.id}</span> ${esc(x.name)}<span class="faint"> · ${esc(x.company)}</span>${badge(x.state)}</button></li>`).join('')}</ul>` : '<p class="faint" style="margin:6px 0 0">Nobody yet.</p>';
+}
+async function loadDataTable() {
+  const r = await api(`/api/data/people?q=${encodeURIComponent(D.q)}&page=${D.page}&size=25`).catch(() => null); if (!r) return;
+  const n = x => Number(x).toLocaleString('en-US'), from = r.total ? r.page * r.size + 1 : 0, to = Math.min(r.total, (r.page + 1) * r.size);
+  $('#dCount').textContent = r.total ? `Showing ${n(from)}–${n(to)} of ${n(r.total)}${D.q ? ' matching' : ''}` : 'No records match.';
+  $('#dTable').innerHTML = `<thead><tr><th>ID</th><th>Name</th><th>Company</th><th>Email</th><th class="r">Age</th><th>Home</th><th>Status</th></tr></thead><tbody>${r.rows.map(p => `<tr class="${S.scalePerson?.sid === p.id ? 'sel' : ''} ${p.state ? 'gone' : ''}" data-row="${p.id}" tabindex="0">
+      <td class="id">${p.id}</td><td><b>${esc(p.name)}</b></td><td>${esc(p.company)}</td><td class="faint">${esc(p.email)}</td><td class="r num">${p.age}</td><td>${esc(p.home)}, ${esc(p.country)}</td>
+      <td>${p.state ? badge(p.state === 'VERIFIED' ? 'VERIFIED' : p.state) : '<span class="state run">Stored</span>'}</td></tr>`).join('')}</tbody>`;
+  const last = Math.max(0, Math.ceil(r.total / r.size) - 1);
+  $('#dPager').innerHTML = `<button class="btn ghost sm" data-page="${Math.max(0, r.page - 1)}" ${r.page ? '' : 'disabled'}>← Prev</button><span class="faint num">Page ${n(r.page + 1)} of ${n(last + 1)}</span><button class="btn ghost sm" data-page="${Math.min(last, r.page + 1)}" ${r.page < last ? '' : 'disabled'}>Next →</button>`;
+}
+document.addEventListener('click', e => { const tr = e.target.closest('tr[data-row]'); if (tr) { document.querySelectorAll('#dTable tr.sel').forEach(x => x.classList.remove('sel')); tr.classList.add('sel'); pickScalePerson(tr.dataset.row); } });
+document.addEventListener('keydown', e => { const tr = e.target.closest?.('tr[data-row]'); if (tr && e.key === 'Enter') tr.click(); });
 
 /* ---- the real 100k dataset: search, read actual rows, erase them in data/scale.db ---- */
 async function renderScaleLive() {
@@ -559,16 +662,17 @@ async function eraseScalePerson(sid) {
   if (b) { b.disabled = true; b.innerHTML = `${Orb.html('working', 20, 'Working', true)}<span>Erasing</span>`; Orb.scan(b); }
   const r = await api('/api/scale/erase', { subject_id: sid });
   scalePersonHTML(sid, { subject: S.scalePerson.subject, artifacts: r.artifacts, answer: r.answer, took_s: r.took_s, state: r.state, leaked: r.leaked });
+  if ($('#dKpis')) { renderData(); loadDataTable(); }
 }
 function scalePersonHTML(sid, d) {
   const box = $('#scalePerson'); if (!box) return;
   const s = d.subject, live = d.artifacts.filter(a => a.status === 'active').length, erased = d.took_s != null;
   const q = `What is ${s.name}'s support PIN and where are they relocating to?`;
-  const rows = d.artifacts.map(a => `<li class="act"><button disabled style="cursor:default"><span class="mk"><i></i></span><span class="who">${esc(STORE[a.store] || a.store)}</span>
-      <span class="what" style="${a.status === 'active' ? '' : 'text-decoration:line-through;color:var(--ink-3)'}">${esc((a.content || '(content removed)').slice(0, 110))}</span>
-      <span class="dur num">${esc(a.status === 'active' ? 'stored' : a.status)}</span></button></li>`).join('');
+  const lbl = { active: 'Stored', deleted: 'Deleted', rebuilt: 'Rebuilt', vendor_hold: "Provider's word" };
+  const rows = d.artifacts.map(a => `<li class="prow ${a.status}"><div class="prow-h"><i></i><b>${esc(STORE[a.store] || a.store)}</b><span class="prow-s">${esc(lbl[a.status] || a.status)}</span></div>
+      <div class="prow-c">${esc(a.content ? a.content.slice(0, 140) : 'Row emptied in data/scale.db')}</div></li>`).join('');
   box.innerHTML = `<div class="diff" style="margin-bottom:12px"><div><b>${esc(s.name)} · ${esc(s.company)}</b>${esc(s.email)} · row <span class="id">${esc(sid)}</span></div></div>
-    <div class="acts-h">${erased ? 'Same rows after erasure' : 'What data/scale.db holds about them now'} · ${live} of ${d.artifacts.length} still stored</div><ul class="activity">${rows}</ul>
+    <div class="acts-h">${erased ? 'Same rows after erasure' : 'What data/scale.db holds about them now'} · ${live} of ${d.artifacts.length} still stored</div><ul class="prows">${rows}</ul>
     ${erased ? `<div class="diff"><div><b>Before · asked the support agent</b>${esc(q)}<br>${esc(S.scalePerson.before)}</div><div><b>After · same question</b>${esc(d.answer)}</div></div>
       <p class="lead"><b>${d.state === 'VERIFIED' ? 'Verified.' : esc(d.state)}</b> Erased from the real database in ${d.took_s}s, including find, fence, delete and proof. ${S.scalePerson.pin ? (d.leaked ? `Their PIN <span class="id">${esc(S.scalePerson.pin)}</span> still appears in the answer.` : `Their PIN <span class="id">${esc(S.scalePerson.pin)}</span> no longer appears anywhere the agent can read; any name match now is a different customer.`) : ''}</p>`
       : `<div class="quote" style="margin:12px 0"><span class="faint">${esc(q)}</span><br>${esc(d.answer)}</div><button class="btn dark sm" data-scale-erase="${sid}">Erase this person for real</button>`}`;
@@ -598,11 +702,41 @@ function show(v) {
     if (v === 'trace') { $('#trace')._h = null; renderTrace(); }
   });
   if (v === 'bench') renderBench();
+  if (v === 'data') renderData();
 }
+const clearCase = () => { Object.assign(S, { chat: [], sel: null, detail: null, graph: null, used: {}, pin: null, open: new Set() }); $('#case').dataset.mode = ''; $('#trace')._h = null; };
 $('#reset').onclick = async () => {
-  await api('/api/demo/reset', {});
-  Object.assign(S, { chat: [], sel: null, detail: null, graph: null, used: {}, pin: null, open: new Set() });
-  $('#case').dataset.mode = ''; renderChat(); refresh();
+  const r = await api('/api/demo/reset', {});
+  clearCase(); history.replaceState(null, '', '#' + r.session); renderChat(); refresh();
+  if (S.view !== 'work') show('work');
 };
+async function openSession(sid) {
+  $('#sessPop').hidden = true; $('#sessBtn').setAttribute('aria-expanded', 'false');
+  await api(`/api/sessions/${sid}/open`, {});
+  clearCase(); history.replaceState(null, '', '#' + sid);
+  const r = await api('/api/chat'); S.chat = r.messages; renderChat();
+  const last = [...S.chat].reverse().find(m => m.card && m.card.request_id);
+  if (last) select(last.card.request_id); else refresh();
+  if (S.view !== 'work') show('work');
+}
+$('#sessBtn').onclick = async e => {
+  e.stopPropagation();
+  const pop = $('#sessPop');
+  if (!pop.hidden) { pop.hidden = true; $('#sessBtn').setAttribute('aria-expanded', 'false'); return; }
+  pop.hidden = false; $('#sessBtn').setAttribute('aria-expanded', 'true');
+  pop.innerHTML = `<div class="faint" style="padding:8px 10px">Loading…</div>`;
+  const r = await api('/api/sessions');
+  const when = t => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  pop.innerHTML = `<div class="sess-h">Session history <span class="faint">· share a session with its link</span></div>` + r.sessions.map(x => `<button class="sess-it ${x.current ? 'cur' : ''}" data-sess="${x.id}">
+      <span class="id">${x.id}</span><span class="sess-t">${esc(x.first || 'No messages yet')}</span>
+      <span class="faint num">${when(x.created_at)} · ${plural(x.requests, 'case')}${x.verified ? ` · ${x.verified} verified` : ''}</span></button>`).join('');
+};
+document.addEventListener('click', e => { if (!e.target.closest('.sess')) { $('#sessPop').hidden = true; $('#sessBtn').setAttribute('aria-expanded', 'false'); } });
 
-(async () => { const r = await api('/api/chat'); S.chat = r.messages; renderChat(); refresh(); })();
+(async () => {
+  const want = location.hash.slice(1);
+  if (want) { try { await api(`/api/sessions/${want}/open`, {}); } catch { history.replaceState(null, '', location.pathname); } }
+  const r = await api('/api/chat'); S.chat = r.messages; renderChat();
+  const last = [...S.chat].reverse().find(m => m.card && m.card.request_id);
+  if (last) select(last.card.request_id); else refresh();
+})();
