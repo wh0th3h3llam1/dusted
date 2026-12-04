@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import config
 from .agents import create_approval, get_request, set_state, span
-from .world import FIELDS, TENANTS, field_hits, redact, support_answer
+from .world import FIELDS, TENANTS, VENDOR_HOLD, field_hits, redact, support_answer
 
 POLICY_SYSTEM = (
     "You turn a privacy or regulatory instruction into a JSON rule for a data-erasure system. Keys: "
@@ -251,6 +251,12 @@ def apply_policy(w, pid):
                 a = w.artifact(r["artifact_id"])
                 if not a or a["status"] not in ("active", "rebuilt"):
                     continue
+                if store in VENDOR_HOLD:  # provider-held log: request redaction, record attestation
+                    w.x("UPDATE artifacts SET status='vendor_hold', updated_at=? WHERE id=?", (time.time(), a["id"]))
+                    w.x("INSERT INTO operations(request_id,run,artifact_id,store,action,status,reason,attempts,ts) "
+                        "VALUES(?,?,?,?,?,?,?,?,?)", (pid, 1, a["id"], store, "redact", "attested",
+                                                      "redaction requested from provider", 1, time.time()))
+                    continue
                 new = redact(field, a["content"])
                 w.x("UPDATE artifacts SET content=?, version=version+1, updated_at=? WHERE id=?", (new, time.time(), a["id"]))
                 ok = field_hits(field, new) == 0
@@ -322,6 +328,7 @@ def apply_policy(w, pid):
     ok = not residue and not any(p["leaked"] for p in probes) and all(u["pass"] for u in util) and blocked
     intake["result"] = {"status": "VERIFIED" if ok else "INCOMPLETE", "residue": residue, "probes": probes,
                         "utility": util, "write_gate": {"artifact_id": aid, "field_stripped": blocked},
+                        "third_party": agents.third_party_proof(w, pid),
                         "redacted": sum(1 for o in w.q("SELECT id FROM operations WHERE request_id=? AND status='done'", (pid,)))}
     _save(w, pid, intake)
     set_state(w, pid, "VERIFIED" if ok else "INCOMPLETE")

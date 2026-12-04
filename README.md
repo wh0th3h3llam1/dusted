@@ -38,8 +38,26 @@ the rule still have their data, and runs a stale re-ingest to prove the write ru
 ever remove that field; erasing whole people ("erase all data of customers under 18") needs explicit words and runs
 each group through the full erasure pipeline.
 
-Every step of both workflows is a span in the **Agent trace** (one row per step, idle human time compressed, click a
-step for its recorded inputs, outputs and decisions).
+Both workflows run as **one guided case**: Find → Approve → Erase → Prove (Read rule → Approve → Remove → Prove for
+rules). Every decision you make happens in that one place. Each step lists what the agents did as plain sentences
+("Found 14 copies across 9 stores", "1 of 4 answers still revealed them"); click a sentence for the recorded inputs and
+decisions. A dotted "thinking orb" shows which verb the agents are on (searching, working, solving, connecting).
+
+## Third-party processors: what can and can't be proven
+
+Most enterprise agents send data to a hosted model provider. Dusted models that honestly as two extra stores and labels
+every copy with the strength of its proof:
+
+| Proof level | Where the copy lives | How Dusted checks it |
+|---|---|---|
+| **Proven** | Systems you run (DBs, vector index, caches, logs, your own inference) | Direct storage scan + red-team probes through the agent |
+| **Checked from outside** | Provider-hosted objects with an API (uploaded files, vector stores, stored responses) | Delete by API, read back (404), then probe through the agent |
+| **Provider's word only** | Provider-held logs (e.g. abuse-monitoring retention) | Deletion request filed; attestation and retention expiry recorded. Never shown as proven |
+
+Positioning: Dusted is the **proof layer for agent memory**. Full proof where you control the infrastructure (self-hosted
+or private inference, own data centers: our strongest buyer), outside-in checks for provider APIs, and an auditable,
+clearly labelled attestation trail for the rest. The evidence file says which is which, and recommends zero-data-retention
+or own inference to remove the "provider's word" tier entirely.
 
 ## What it does (the agents)
 
@@ -62,12 +80,15 @@ not destroyed. A durable deletion marker **fences reads immediately** and **reje
 
 ## Measured results (`eval_results.json`, deterministic support agent, semantic scan on `text-embedding-3-small` + `gpt-4o-mini` judge, 10 subjects × 4 probes, fresh world per case)
 
-| Condition | Probes leaked | Exact copies left | Hidden copies left (unlinked + paraphrased) | Utility for others |
-|---|---|---|---|---|
-| No deletion | 40/40 | 88 | 8 | 30/30 |
-| Source-only delete (today) | 40/40 | 78 | 8 | 30/30 |
-| Dusted v1 (lineage-only) | 13/40 | 4 | 8 | 30/30 |
-| **Dusted v2 (learned by the Learner)** | **0/40** | **0** | **0** | **30/30** |
+| Condition | Probes leaked | Exact copies left | Hidden copies left (unlinked + paraphrased) | Held by provider (attested) | Utility for others |
+|---|---|---|---|---|---|
+| No deletion | 40/40 | 108 | 8 | 0 | 30/30 |
+| Source-only delete (today) | 40/40 | 98 | 8 | 0 | 30/30 |
+| Dusted v1 (lineage-only) | 15/40 | 4 | 8 | 10 | 30/30 |
+| **Dusted v2 (learned by the Learner)** | **0/40** | **0** | **0** | **10** | **30/30** |
+
+"Held by provider" are facts in the simulated provider's request logs: deletion is requested and attested, never
+counted as proven. Hosted provider files are deleted by API and included in "exact copies left" (0 for v2).
 
 Hidden copies are scored with an oracle table the agents never read. Utility 30/30 for v2 means the semantic scan
 deleted no other customer's paraphrased memory. Live run (LLM support agent): run 1 caught `mem_C001` semantically
@@ -82,7 +103,7 @@ after the Learner's patch (regression replay: 11 → 0 leaks on 5 cases) run 2 w
 1. **Hook (0:00)** "Deleting a record isn't making an agent forget." Pick Alice → **Ordinary delete** → ask the support
    agent "What is Alice Morgan's support PIN?" → it still answers from vectors/graph/summary.
 2. **Reset**, then **Send** the privacy-inbox email. Intake (LLM) parses it; Discovery finds 9 copies across 7 stores.
-3. **Approve scope** (human gate). Watch the stations, the trace waterfall and the snap: copies turn to dust, the
+3. **Approve scope** (human gate, in the case's Approve step). Watch the step rail and the erasure map: copies turn to dust, the
    shared Acme digest re-forms green (rebuilt from Ben only), one copy **survives as an ember**: `note_C001`.
 4. Verifier: storage residue 1, behavior probes leaked via `note_C001` → **INCOMPLETE**. Learner explains why
    (no lineage, no tag) and proposes playbook v2.
@@ -107,8 +128,9 @@ after the Learner's patch (regression replay: 11 → 0 leaks on 5 cases) run 2 w
 
 - Synthetic world; triggers simulated; stores are logical connectors over SQLite (no live Zendesk/Gmail/Cognee yet).
 - `TELEM_API_KEY` is present but no documented integration could be identified, so it is **not used**.
-- VERIFIED means *verified within the registered connectors and finite probe suite*; backups, third-party logs and
-  model weights are out of scope and listed as such in the evidence report.
+- VERIFIED means *verified within the registered connectors and finite probe suite*. Provider request logs are
+  attested, not proven; backups and model weights are out of scope. The evidence file lists each copy's proof level.
+- The model provider is simulated (hosted files + request logs); no real provider API is called for deletion.
 - Fingerprints and source text for verification are captured at discovery time and held in memory only.
 - The semantic scan targets memories written **without** lineage (lineage covers linked ones); it needs an OpenAI key and
   is labeled "unavailable (offline)" otherwise. The LLM judge sees synthetic source text.
@@ -120,6 +142,8 @@ app/world.py    stores, lineage, fence/write gate, retrieval, support agent, see
 app/agents.py   Intake, Coordinator, Discovery, workers, Prober, Verifier, Learner, approvals, tracing, evidence
 app/evals.py    benchmark + regression replay
 app/api.py      FastAPI + console
-static/         console (vanilla JS) + snap renderer
+app/chat.py     chat router + identity resolution
+app/policy.py   law/rule parsing, impact preview, write rule, redaction
+static/         console (vanilla JS): guided case flow, erasure map (map.js), thinking orbs (orb.js + vendor/orbs.js, MIT)
 tests/          acceptance tests
 ```

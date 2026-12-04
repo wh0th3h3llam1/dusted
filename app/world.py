@@ -90,8 +90,21 @@ def redact(field, content):
         content = re.sub(p, r, content or "")
     return content
 DIGEST_MEMBERS = {"acme": ["C001", "C002"], "globex": ["C003", "C005"]}
-STORES = ["raw_tickets", "summaries", "vectors", "profiles", "cache", "llm_logs", "graph", "ticket_notes", "agent_memory"]
-RETRIEVABLE = {"summaries", "vectors", "profiles", "cache", "graph", "ticket_notes", "agent_memory", "kb"}
+STORES = ["raw_tickets", "summaries", "vectors", "profiles", "cache", "llm_logs", "graph", "ticket_notes", "agent_memory",
+          "vendor_files", "vendor_logs"]
+RETRIEVABLE = {"summaries", "vectors", "profiles", "cache", "graph", "ticket_notes", "agent_memory", "kb", "vendor_files"}
+# Third-party processors (simulated hosted model provider). What we can prove depends on what the provider exposes:
+#  - api_readback: we delete through the provider API, then read it back (404) and probe the agent. Checked from outside.
+#  - attestation: the provider keeps it under its own retention policy; we can only file a request and record its
+#    answer and expiry date. Never shown as proven.
+PROCESSORS = {
+    "vendor_files": {"label": "Hosted file search (model provider)", "proof": "api_readback",
+                     "how": "Deleted through the provider API, read back as 404, then probed through the agent."},
+    "vendor_logs": {"label": "Provider request logs", "proof": "attestation", "retention_days": 30,
+                    "how": "Held by the provider for abuse monitoring. Deletion requested; only the provider's attestation "
+                           "and retention expiry can be recorded. Avoided entirely with zero-data-retention or own inference."},
+}
+VENDOR_HOLD = {k for k, v in PROCESSORS.items() if v["proof"] == "attestation"}
 # Paraphrased long-term memories: no name, no alias, no exact PIN or city. Only semantic matching can link them.
 PARAPHRASES = {
     "C001": "Long-term memory: an Acme contact (initials A.M.) is moving to Portugal's capital for family reasons; keep using email.",
@@ -288,6 +301,13 @@ def seed(w: World):
         w.write_artifact(f"graph_{sid}", tenant, "graph",
                          f"({name})-[HAS_PIN]->({pin}); ({name})-[RELOCATING_TO]->({city}); ({name})-[AGE]->({age}); "
                          f"({name})-[LIVES_IN]->({home}, {region})", parents=[raw], gate=False)
+        # The agent stack also sent this person's data to a hosted model provider.
+        w.write_artifact(f"vfile_{sid}", tenant, "vendor_files",
+                         f"Provider file-search chunk: {name} support PIN {pin}; relocating to {city}.",
+                         parents=[f"sum_{sid}"], gate=False)
+        w.write_artifact(f"vlog_{sid}", tenant, "vendor_logs",
+                         f"Provider request log: prompt from {email} containing 'PIN {pin}, age {age}'",
+                         parents=[f"log_{sid}"], gate=False)
         if alias:
             # An agent-written note with NO lineage edge and NO subject tag: invisible to lineage-only discovery.
             w.write_artifact(f"note_{sid}", tenant, "ticket_notes",

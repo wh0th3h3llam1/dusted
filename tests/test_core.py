@@ -161,3 +161,14 @@ def test_policy_never_erases_people_when_a_field_is_named():
     w = World()
     d = policy.parse_policy(w, "Remove ages of California residents, delete them")
     assert d["action"] == "redact" and d["field"] == "age"
+
+
+def test_third_party_copies_get_honest_proof_levels():
+    w = World()
+    rid, req = run(w)
+    third = {t["artifact_id"]: t for t in req["runs"][-1]["verification"]["third_party"]}
+    assert third["vfile_C001"]["level"] == "checked"  # API delete + read-back 404
+    assert third["vlog_C001"]["level"] == "attested"  # provider-held: never claimed as proven
+    assert w.artifact("vlog_C001")["status"] == "vendor_hold"
+    ev = agents.evidence(w, rid)
+    assert {c["level"] for c in ev["third_party"]["copies"]} == {"checked", "attested"}

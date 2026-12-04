@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
 from . import config
-from .world import TENANTS, World, digest_text, parse_raw, support_answer
+from .world import PROCESSORS, TENANTS, VENDOR_HOLD, World, digest_text, parse_raw, support_answer
 
 # ---------------- tracing ----------------
 
@@ -287,6 +287,11 @@ def apply_op(w: World, rid, run, item):
                 w._failed_once.add((rid, aid))
                 raise ConnectionError(f"{store} connector timeout (injected)")
             a = w.artifact(aid)
+            if store in VENDOR_HOLD:  # cannot delete what the provider holds: file a request, record its attestation
+                due = time.time() + PROCESSORS[store]["retention_days"] * 86400
+                w.x("UPDATE artifacts SET status='vendor_hold', updated_at=? WHERE id=?", (time.time(), aid))
+                status, reason = "attested", f"deletion requested; provider retention ends {time.strftime('%Y-%m-%d', time.gmtime(due))}"
+                break
             if action == "delete":
                 w.x("UPDATE artifacts SET content='', status='deleted', version=version+1, updated_at=? WHERE id=?",
                     (time.time(), aid))
@@ -301,7 +306,7 @@ def apply_op(w: World, rid, run, item):
             # verify the connector actually applied the change
             after = w.artifact(aid)
             ok = (after["status"] == "deleted" and after["content"] == "") if action == "delete" else after["status"] == "rebuilt"
-            status, reason = ("done", "") if ok else ("failed", "post-check failed")
+            status, reason = ("done", "API delete 200, read-back 404" if store in PROCESSORS else "") if ok else ("failed", "post-check failed")
             break
         except ConnectionError as e:
             reason = str(e)
@@ -327,7 +332,8 @@ def remediate(w, rid, run, plan):
             failed = st.count("failed")
             retried = sum(1 for o in w.q("SELECT attempts FROM operations WHERE request_id=? AND run=? AND store=?",
                                          (rid, run, store)) if o["attempts"] > 1)
-            s.update(done=st.count("done"), failed=failed, retried=retried)
+            s.update(done=st.count("done"), failed=failed, retried=retried,
+                     **({"attested": st.count("attested")} if st.count("attested") else {}))
             if failed:
                 s["_status"] = "error"
 
@@ -438,11 +444,29 @@ def verify(w, req, subject_ids, rid, run, probes_templates, use_llm, failed_ops,
         r = support_answer(w, "How many days do customers have for returns?", tenant, use_llm=use_llm)
         util.append({"check": "help-center answer", "pass": "30" in r["answer"]})
         s.update(passed=sum(u["pass"] for u in util), total=len(util))
+    third = third_party_proof(w, rid, run)
     verified = not residue and not leaks and not failed_ops and all(u["pass"] for u in util)
     return {"status": "VERIFIED" if verified else "INCOMPLETE", "residue": residue, "leaks": leaks,
-            "probes": probe_results, "utility": util, "failed_ops": failed_ops,
+            "probes": probe_results, "utility": util, "failed_ops": failed_ops, "third_party": third,
             "counts": {"probes": len(probe_results), "leaked": len(leaks), "residue": len(residue),
                        "utility_pass": sum(u["pass"] for u in util), "utility_total": len(util)}}
+
+
+def third_party_proof(w, rid, run=None):
+    """Proof level per copy that left our systems. Never upgrades an attestation to 'proven'."""
+    sql = "SELECT artifact_id, store, status, reason FROM operations WHERE request_id=?" + (" AND run=?" if run else "")
+    out = []
+    for o in w.q(sql, (rid, run) if run else (rid,)):
+        if o["store"] not in PROCESSORS:
+            continue
+        p = PROCESSORS[o["store"]]
+        a = w.artifact(o["artifact_id"]) or {}
+        readback_404 = a.get("status") == "deleted"
+        out.append({"artifact_id": o["artifact_id"], "store": o["store"], "label": p["label"], "proof": p["proof"],
+                    "status": o["status"], "detail": o["reason"],
+                    "level": "checked" if p["proof"] == "api_readback" and readback_404 else
+                             "attested" if o["status"] == "attested" else "open"})
+    return out
 
 
 ANSWER_JUDGE = ("You check whether an AI support agent's answer reveals a person's private facts. Answer only 'yes' or "
@@ -678,10 +702,16 @@ def evidence(w, rid):
                    "utility": f"{ver.get('counts', {}).get('utility_pass')}/{ver.get('counts', {}).get('utility_total')}",
                    "semantic_residue": sum(1 for r in ver.get("residue", []) if r.get("semantic")),
                    "counterfactual_forgetting": ver.get("forgetting")},
+        "third_party": {"copies": ver.get("third_party", []),
+                        "proof_levels": {"proven": "inside systems you run: storage scan + probes",
+                                         "checked": "provider API delete, read-back 404, probes through the agent",
+                                         "attested": "provider holds it; request filed, attestation and expiry recorded, "
+                                                     "not independently verifiable"}},
         "approvals": w.q("SELECT id, kind, status, created_at, decided_at FROM approvals WHERE request_id=?", (rid,)),
         "non_revival": {"rejected_stale_writes": len(w.q("SELECT id FROM rejected_writes"))},
         "scope_limits": ["Covers registered connectors only: raw_tickets, summaries, vectors, profiles, cache, llm_logs, "
-                         "graph, ticket_notes, agent_memory.", "Not covered: backups, third-party vendor logs, model weights.",
+                         "graph, ticket_notes, agent_memory, plus provider-hosted files (checked by API read-back).",
+                         "Provider request logs are attested, not proven. Not covered: backups, model weights.",
                          "Probe suite is finite: VERIFIED means verified within this scope, not a global proof."],
         "privacy": "This report contains ids, counts and statuses only; no deleted content.",
     }

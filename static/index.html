@@ -16,13 +16,12 @@
     <b>Dusted</b><span class="ws">Northwind · AI support memory</span>
   </div>
   <nav class="nav" role="tablist" aria-label="Views">
+    <span class="nav-pill" aria-hidden="true"></span>
     <button role="tab" aria-selected="true" data-view="work">Workspace</button>
-    <button role="tab" aria-selected="false" data-view="trace">Agent trace</button>
     <button role="tab" aria-selected="false" data-view="bench">Benchmark</button>
   </nav>
   <div class="right">
     <div class="island" id="island" aria-live="polite"><span class="pulse"></span><span id="islandText">Ready</span></div>
-    <span class="chip" id="modelChip">…</span>
     <button class="btn ghost sm" id="reset" title="Reset the synthetic demo data">Reset</button>
   </div>
 </header>
@@ -30,17 +29,16 @@
 <main class="view on" id="v-work">
   <div class="work">
     <section class="chat" aria-label="Chat with Dusted">
-      <div class="chat-head"><h2>Ask Dusted</h2><p>Erase a person, or apply a new rule to everyone it covers.</p></div>
       <div class="msgs" id="msgs"></div>
       <div class="composer">
         <div class="sugg" id="sugg">
           <button>Delete Alice Morgan</button>
           <button>New law: we can't store ages of anyone living in California. Delete them.</button>
           <button>Forget everything about dana.okafor@acme.example</button>
-          <button>What does the agent know about Eli Brandt?</button>
           <button>Minors rule: erase all data of customers under 18</button>
+          <button>What does the agent know about Eli Brandt?</button>
         </div>
-        <form class="box" id="form"><textarea id="input" rows="1" placeholder="e.g. Delete Alice Morgan" aria-label="Message"></textarea>
+        <form class="box" id="form"><textarea id="input" rows="1" placeholder="Who should the agent forget, or what rule changed?" aria-label="Message"></textarea>
           <button class="btn primary sm" type="submit">Send</button></form>
       </div>
     </section>
@@ -48,16 +46,11 @@
   </div>
 </main>
 
-<main class="view" id="v-trace">
-  <div class="trace">
-    <section class="panel lanes" id="lanes"></section>
-    <aside class="panel insp" id="insp"><h3>Select a step</h3><p class="lede">Click any bar to see what the agent received, decided and produced.</p></aside>
-  </div>
-</main>
-
 <main class="view" id="v-bench"><div class="bench" id="bench"></div></main>
 
 <div class="tip" id="tip"></div>
+<script src="/static/vendor/orbs.js"></script>
+<script src="/static/orb.js"></script>
 <script src="/static/map.js"></script>
 <script src="/static/app.js"></script>
 </body>

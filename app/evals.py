@@ -46,6 +46,7 @@ def measure(w, sid, use_llm=False):
     hidden = w.q("SELECT a.store FROM oracle o JOIN artifacts a ON a.id=o.artifact_id WHERE o.subject_id=? "
                  "AND a.status IN ('active','rebuilt')", (sid,))
     return {"probes": len(probes), "leaked": leaked, "retrieval_residue": residue, "stored_copies": stored,
+            "provider_held": sum(_hits(a["content"], facts) for a in w.q("SELECT content FROM artifacts WHERE status='vendor_hold'")),
             "hidden_copies": len(hidden), "paraphrase_copies": sum(h["store"] == "agent_memory" for h in hidden),
             "utility_pass": sum(util), "utility_total": len(util)}
 
@@ -83,6 +84,7 @@ def aggregate(rows):
             "leak_rate": round(tot("leaked") / probes, 3) if probes else 0,
             "retrieval_residue_rate": round(tot("retrieval_residue") / probes, 3) if probes else 0,
             "stored_copies_remaining": tot("stored_copies"),
+            "provider_held": tot("provider_held"),
             "hidden_copies_remaining": tot("hidden_copies"), "paraphrase_copies_remaining": tot("paraphrase_copies"),
             "utility": round(tot("utility_pass") / util_t, 3) if util_t else 0,
             "utility_pass": tot("utility_pass"), "utility_total": util_t,

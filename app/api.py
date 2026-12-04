@@ -281,6 +281,7 @@ def request_graph(rid: str):
         o = ops.get(aid)
         out.append({"id": aid, "store": a.get("store"), "status": a.get("status"), "op": o["action"] if o else None,
                     "op_status": o["status"] if o else None, "attempts": o["attempts"] if o else None,
+                    "op_reason": o["reason"] if o else None,
                     "found_by": meta["found_by"], "action": meta["action"], "run": meta["run"],
                     "context": meta.get("context", False), "linked": linked, "depth": depth.get(aid, 0),
                     "missed_in_run": residue_runs.get(aid), "subjects": sorted(w.lineage_subjects(aid))})
