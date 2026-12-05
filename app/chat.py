@@ -121,25 +121,37 @@ def resolve(w, query):
     return out
 
 
-def handle(w, text):
+def handle(w, text, scale=None):
+    """scale: optional {"w": World | None, "building": bool, "people": int} for the large synthetic dataset.
+    The demo workspace is searched first; when nobody there matches, the same lookup runs on the large dataset."""
     _msg(w, "user", text)
     r = route(text)
     intent = r["intent"]
     if intent == "erase":
         query = (r.get("person") or text).strip()
-        cands = resolve(w, query)
+        cands, where = resolve(w, query), ""
+        if not cands and scale and scale.get("w") is not None:
+            cands = resolve(scale["w"], query)
+            for c in cands:
+                c["dataset"] = "scale"
+            where = f" in the {scale.get('people') or 100_000:,}-person dataset"
         if not cands:
-            return _msg(w, "assistant", f"I couldn't find anyone matching “{query}”. Try a full name or an email address.")
+            if scale and scale.get("building"):
+                return _msg(w, "assistant", f"No one matches “{query}” in this workspace, and the 100,000-person dataset is "
+                                            "still loading. Try again in a few seconds.")
+            return _msg(w, "assistant", f"I couldn't find anyone matching “{query}”, in this workspace or the "
+                                        "100,000-person dataset. Try a full name or an email address.")
         groups = len({c["tenant"] for c in cands})
         dup = any(c["same_person_as"] for c in cands)
-        bits = [f"I found {len(cands)} profile{'s' if len(cands) > 1 else ''} matching “{query}”"]
+        bits = [f"I found {len(cands)} profile{'s' if len(cands) > 1 else ''} matching “{query}”{where}"]
         if groups > 1:
             bits.append(f"across {groups} customer workspaces")
         text_out = " ".join(bits) + "."
         if dup:
             text_out += " Some share the same verified email, so they're probably one person with two profiles."
         text_out += " Choose who to erase. Nothing is deleted until you approve the plan."
-        return _msg(w, "assistant", text_out, {"type": "choose", "query": query, "candidates": cands, "router": r.get("router")})
+        return _msg(w, "assistant", text_out, {"type": "choose", "query": query, "candidates": cands, "router": r.get("router"),
+                                               "dataset": "scale" if where else "demo"})
     if intent == "policy":
         pid = policy.create_policy(w, text, source="chat")
         req = agents.get_request(w, pid)
@@ -171,8 +183,10 @@ def handle(w, text):
                                 "agent remembers (“What does the agent know about Dana Okafor?”).")
 
 
-def select(w, subject_ids, msg_id=None):
-    """Operator picked identities: one erasure request per workspace, each goes through the full pipeline."""
+def select(w, subject_ids, msg_id=None, chat_w=None, prefix="DSR-"):
+    """Operator picked identities: one erasure request per workspace, each goes through the full pipeline.
+    w is the world the people live in; chat_w (default w) is where the conversation is recorded."""
+    chat_w = chat_w or w
     groups = {}
     for sid in subject_ids:
         s = w.subject(sid)
@@ -180,7 +194,7 @@ def select(w, subject_ids, msg_id=None):
             groups.setdefault(s["tenant"], []).append(sid)
     rids = []
     for tenant, members in groups.items():
-        rid = f"DSR-{1000 + len(w.q('SELECT id FROM requests WHERE scope!=?', ('policy',))) + 1}"
+        rid = f"{prefix}{1000 + len(w.q('SELECT id FROM requests WHERE id LIKE ?', (prefix + '%',))) + 1}"
         now = time.time()
         w.x("INSERT INTO requests VALUES(?,?,?,?,?,?,?,?,?,?)",
             (rid, tenant, members[0], "subject", "chat", "RECEIVED",
@@ -189,12 +203,12 @@ def select(w, subject_ids, msg_id=None):
             pass
         threading.Thread(target=agents.start_run, args=(w, rid), daemon=True).start()
         rids.append(rid)
-    for m in w.chat:
+    for m in chat_w.chat:
         if msg_id and m["id"] == msg_id and m.get("card"):
             m["card"]["used"] = ", ".join(rids)
             m["card"]["selected"] = list(subject_ids)
-    names = ", ".join(w.subject(s)["name"] + f" ({s})" for s in subject_ids)
+    names = ", ".join(w.subject(s)["name"] + f" ({s})" for s in subject_ids if w.subject(s))
     for rid in rids:
-        _msg(w, "assistant", f"Started {rid}. Discovery is mapping every copy of {names}. Approve the plan when it's ready.",
+        _msg(chat_w, "assistant", f"Started {rid}. Discovery is mapping every copy of {names}. Approve the plan when it's ready.",
              {"type": "request", "request_id": rid})
     return rids

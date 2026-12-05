@@ -77,6 +77,43 @@ def W() -> World:
     return STATE["worlds"][STATE["sid"]]
 
 
+# Erasure cases opened from chat against the large dataset live in data/scale.db, not the session's demo world.
+# Map each case id to the chat session that opened it (persisted next to the session) so every request,
+# approval and graph endpoint can find the right world.
+SCALE_REQS: dict[str, str] = {}
+
+
+def _load_scale_reqs():
+    for f in SESS_DIR.glob("*.scale.json"):
+        try:
+            for rid in json.loads(f.read_text()):
+                SCALE_REQS[rid] = f.name.split(".")[0]
+        except Exception:  # noqa: BLE001
+            pass
+
+
+_load_scale_reqs()
+
+
+def _add_scale_reqs(rids):
+    for rid in rids:
+        SCALE_REQS[rid] = STATE["sid"]
+    mine = [r for r, sid in SCALE_REQS.items() if sid == STATE["sid"]]
+    (SESS_DIR / f"{STATE['sid']}.scale.json").write_text(json.dumps(mine))
+
+
+def world_for(rid: str) -> World:
+    if rid in SCALE_REQS:
+        if SCALE["w"] is None:
+            raise HTTPException(409, "the 100,000-person dataset is still loading")
+        return SCALE["w"]
+    return W()
+
+
+def scale_ctx():
+    return {"w": SCALE["w"], "building": SCALE["building"], "people": (SCALE["stats"] or {}).get("people")}
+
+
 class IntakeIn(BaseModel):
     fixture_id: str | None = None
     raw: str | None = None
@@ -121,6 +158,24 @@ def state():
     approvals = w.q("SELECT * FROM approvals WHERE status='pending' ORDER BY created_at")
     for a in approvals:
         a["detail"] = json.loads(a["detail"])
+    mine = [r for r, sid in SCALE_REQS.items() if sid == STATE["sid"]]
+    if mine and SCALE["w"] is not None:
+        sw, marks = SCALE["w"], ",".join("?" * len(mine))
+        extra = sw.q(f"SELECT id, tenant, subject_id, scope, source, state, created_at, updated_at FROM requests WHERE id IN ({marks})", mine)
+        for r in extra:
+            r["dataset"] = "scale"
+        reqs = sorted(reqs + extra, key=lambda r: -r["created_at"])
+        more = sw.q(f"SELECT * FROM approvals WHERE status='pending' AND request_id IN ({marks}) ORDER BY created_at", mine)
+        for a in more:
+            a["detail"] = json.loads(a["detail"])
+        approvals += more
+    subjects = w.q("SELECT id, tenant, name FROM subjects")
+    if mine and SCALE["w"] is not None:
+        sids = set()
+        for rid in mine:
+            r = agents.get_request(SCALE["w"], rid)
+            sids.update((r or {}).get("intake", {}).get("subject_ids") or [])
+        subjects += [SCALE["w"].one("SELECT id, tenant, name FROM subjects WHERE id=?", (x,)) for x in sorted(sids)]
     spans = w.q("SELECT status FROM spans")
     done = [r for r in reqs if r["state"] in ("VERIFIED",)]
     return {
@@ -131,7 +186,7 @@ def state():
         "playbooks": w.q("SELECT version, status, note FROM playbooks ORDER BY version"),
         "requests": reqs, "approvals": approvals,
         "fixtures": {k: {"label": v["label"], "source": v["source"], "raw": v["raw"]} for k, v in agents.FIXTURES.items()},
-        "subjects": w.q("SELECT id, tenant, name FROM subjects"),
+        "subjects": [x for x in subjects if x],
         "fail_store": w.fail_store,
         "metrics": {
             "requests": len(reqs), "verified": len(done),
@@ -149,7 +204,7 @@ def state():
 
 @app.get("/api/requests/{rid}")
 def request_detail(rid: str):
-    w = W()
+    w = world_for(rid)
     r = agents.get_request(w, rid)
     if not r:
         raise HTTPException(404)
@@ -179,7 +234,7 @@ def request_detail(rid: str):
 
 @app.get("/api/requests/{rid}/evidence")
 def evidence(rid: str):
-    return JSONResponse(agents.evidence(W(), rid), headers={"Content-Disposition": f"attachment; filename={rid}-evidence.json"})
+    return JSONResponse(agents.evidence(world_for(rid), rid), headers={"Content-Disposition": f"attachment; filename={rid}-evidence.json"})
 
 
 @app.post("/api/intake")
@@ -196,7 +251,11 @@ def intake(body: IntakeIn):
 def decide(aid: str, body: DecideIn):
     if body.decision not in ("approved", "rejected"):
         raise HTTPException(400)
-    return agents.decide(W(), aid, body.decision)
+    w = W()
+    if not w.one("SELECT id FROM approvals WHERE id=?", (aid,)) and SCALE["w"] is not None \
+            and SCALE["w"].one("SELECT id FROM approvals WHERE id=?", (aid,)):
+        w = SCALE["w"]
+    return agents.decide(w, aid, body.decision)
 
 
 @app.post("/api/support/ask")
@@ -460,7 +519,7 @@ def chat_get():
 def chat_post(body: ChatIn):
     if not body.text.strip():
         raise HTTPException(400)
-    chat.handle(W(), body.text.strip()[:600])
+    chat.handle(W(), body.text.strip()[:600], scale=scale_ctx())
     save_chat()
     return {"messages": W().chat}
 
@@ -469,7 +528,14 @@ def chat_post(body: ChatIn):
 def chat_select(body: SelectIn):
     if not body.subject_ids:
         raise HTTPException(400, "choose at least one profile")
-    ids = chat.select(W(), body.subject_ids, body.msg_id)
+    card = next((m.get("card") for m in W().chat if m["id"] == body.msg_id), None) or {}
+    if card.get("dataset") == "scale":
+        if SCALE["w"] is None:
+            raise HTTPException(409, "the 100,000-person dataset is still loading")
+        ids = chat.select(SCALE["w"], body.subject_ids, body.msg_id, chat_w=W(), prefix="DSR-S")
+        _add_scale_reqs(ids)
+    else:
+        ids = chat.select(W(), body.subject_ids, body.msg_id)
     save_chat()
     return {"request_ids": ids, "messages": W().chat}
 
@@ -492,7 +558,7 @@ def _depths(nodes, edges):
 @app.get("/api/requests/{rid}/graph")
 def request_graph(rid: str):
     """Erasure map: every copy found, how it was found, its lineage, and what happened to it."""
-    w = W()
+    w = world_for(rid)
     r = agents.get_request(w, rid)
     if not r:
         raise HTTPException(404)

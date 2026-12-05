@@ -109,7 +109,7 @@ function cardHTML(m) {
   const c = m.card; if (!c) return '';
   if (c.type === 'choose') {
     const used = c.used || S.used[m.id];
-    return `<div class="card" data-choose="${m.id}">${c.candidates.map(p => `
+    return `<div class="card" data-choose="${m.id}">${c.dataset === 'scale' ? '<div class="faint" style="font-size:12.5px;margin-bottom:6px"><span class="tag">100k dataset</span>Found in data/scale.db, the real synthetic dataset</div>' : ''}${c.candidates.map(p => `
       <label class="prof"><input type="checkbox" value="${p.id}" ${(c.selected ? c.selected.includes(p.id) : p.suggested) ? 'checked' : ''} ${used ? 'disabled' : ''}>
         <div><div class="n">${esc(p.name)} <span class="tag">${esc(p.tenant_name)}</span>${p.same_person_as.length ? `<span class="tag amber">same email as ${esc(p.same_person_as.join(', '))}</span>` : ''}</div>
         <div class="d">${esc(p.email)} · ${esc(p.home)}</div><div class="d faint">matched by ${esc(p.match)}${p.aliases?.length ? ` · also known as ${esc(p.aliases.join(', '))}` : ''}</div></div>
@@ -271,7 +271,7 @@ function headHTML(r, hold) {
     sub = nodes.length ? `${plural(nodes.length, 'copy', 'copies')} in ${plural(new Set(nodes.map(n => n.store)).size, 'place')}${hidden ? ` · ${hidden} with no link back` : ''}${vend ? ` · ${vend} at the model provider` : ''}` : (['RECEIVED', 'PARSING', 'DISCOVERING'].includes(r.state) ? 'Mapping copies…' : 'No copies found');
   }
   return `<header class="case-head"><div class="ttl">${busy ? Orb.html(hold ? 'working' : replaying(r) ? 'connecting' : Orb.VERB[r.state] || 'working', 64, STATE_TEXT[r.state]) : ''}<div><h1>${esc(title)}</h1>
-      <div class="sub"><span class="id">${r.id}</span> · ${sub}</div></div></div>
+      <div class="sub"><span class="id">${r.id}</span>${reqOf(r.id)?.dataset === 'scale' ? ' · <span class="tag">100k dataset</span>' : ''} · ${sub}</div></div></div>
     <div class="acts">${badge(hold ? (r.scope === 'policy' ? 'REDACTING' : 'REMEDIATING') : r.state)}<button class="btn ghost sm" data-trace="1">View trace</button>${r.scope !== 'policy' ? `<a class="btn ghost sm" href="/api/requests/${r.id}/evidence" download>Evidence file</a>` : ''}</div></header>`;
 }
 
