@@ -111,7 +111,8 @@ def world_for(rid: str) -> World:
 
 
 def scale_ctx():
-    return {"w": SCALE["w"], "building": SCALE["building"], "people": (SCALE["stats"] or {}).get("people")}
+    return {"w": SCALE["w"], "building": SCALE["building"], "people": (SCALE["stats"] or {}).get("people"),
+            "register": _add_scale_reqs}
 
 
 class IntakeIn(BaseModel):
@@ -228,6 +229,11 @@ def request_detail(rid: str):
         a = w.artifact(i)
         if a:
             arts.append({"id": i, "store": a["store"], "status": a["status"], "version": a["version"]})
+    imp = r["intake"].get("impact")
+    if isinstance(imp, dict):
+        r["intake"]["impact"] = {k: v for k, v in imp.items() if k not in ("rows", "people")}
+    if len(ops) > 400:  # thousands of redactions at scale: the page only needs counts and a sample
+        ops = ops[:400]
     return {"request": r, "spans": spans, "operations": ops, "patches": patches, "artifacts": arts,
             "approvals": w.q("SELECT id, kind, title, status FROM approvals WHERE request_id=?", (rid,))}
 
@@ -405,6 +411,49 @@ def _scale_counts(w):
     return SCALE["counts"]
 
 
+def _person_records(w, sid):
+    """Every record that holds or held this person: lineage from their source records, plus their own
+    unlinked notes and memories. Includes deleted rows so the before and after is visible."""
+    seeds = [r["artifact_id"] for r in w.q("SELECT artifact_id FROM artifact_subjects WHERE subject_id=?", (sid,))]
+    ids = list(seeds)
+    for x in seeds:
+        ids += w.descendants(x)
+    ids += [r["id"] for r in w.q("SELECT id FROM artifacts WHERE id LIKE ? OR id LIKE ?", (f"%_{sid}", f"%_{sid}_%"))]
+    out = []
+    for i in dict.fromkeys(ids):
+        a = w.artifact(i)
+        if a:
+            out.append({"id": a["id"], "store": a["store"], "status": a["status"], "content": a["content"],
+                        "redacted": "[redacted]" in (a["content"] or ""), "shared": i not in seeds and not i.endswith(sid)
+                        and not f"_{sid}_" in i})
+    return sorted(out, key=lambda a: (a["status"] not in ("active", "rebuilt"), a["store"], a["id"]))
+
+
+@app.get("/api/workspace/people")
+def workspace_people():
+    w = W()
+    rows = []
+    for s in w.q("SELECT id, tenant, name, email, home, region FROM subjects ORDER BY id"):
+        recs = _person_records(w, s["id"])
+        rows.append({**s, "company": TENANTS.get(s["tenant"], s["tenant"]),
+                     "stored": sum(r["status"] in ("active", "rebuilt") for r in recs),
+                     "removed": sum(r["status"] not in ("active", "rebuilt") for r in recs),
+                     "redacted": sum(r["redacted"] and r["status"] in ("active", "rebuilt") for r in recs)})
+    return {"session": STATE["sid"], "people": rows}
+
+
+@app.get("/api/workspace/person/{sid}")
+def workspace_person(sid: str):
+    w = W()
+    s = w.subject(sid)
+    if not s:
+        raise HTTPException(404)
+    q = f"What do you know about {s['name']}? Their age, city and support PIN?"
+    ans = support_answer(w, q, s["tenant"], use_llm=False)
+    return {"subject": {**s, "company": TENANTS.get(s["tenant"], s["tenant"])}, "records": _person_records(w, sid),
+            "question": q, "answer": ans["answer"]}
+
+
 @app.get("/api/data/summary")
 def data_summary():
     w = SCALE["w"]
@@ -540,6 +589,9 @@ def chat_select(body: SelectIn):
     return {"request_ids": ids, "messages": W().chat}
 
 
+POLICY_ROWS = 40  # people drawn in a rule's matrix; the rest are counted, not drawn
+
+
 def _depths(nodes, edges):
     parents = {}
     for e in edges:
@@ -565,14 +617,22 @@ def request_graph(rid: str):
     ops = {o["artifact_id"]: o for o in w.q("SELECT * FROM operations WHERE request_id=? ORDER BY id", (rid,))}
     if r["scope"] == "policy":
         imp = r["intake"].get("impact", {})
-        people = imp.get("people", [])
-        cells = []
-        for row in imp.get("rows", []):
+        people, rows = imp.get("people", []), imp.get("rows", [])
+        ids = [row["artifact_id"] for row in rows]
+        status = {}
+        for i in range(0, len(ids), 900):
+            chunk = ids[i:i + 900]
+            status.update({x["id"]: x["status"] for x in w.q(f"SELECT id, status FROM artifacts WHERE id IN ({','.join('?' * len(chunk))})", chunk)})
+        cells, done_n = [], 0
+        shown = {p["id"] for p in people[:POLICY_ROWS]}
+        for row in rows:
             o = ops.get(row["artifact_id"])
-            a = w.artifact(row["artifact_id"]) or {}
-            done = (o and o["status"] == "done") or a.get("status") in ("deleted", "rebuilt")  # erase runs record ops on child DSRs
-            cells.append({**row, "status": ("redacted" if done else "failed" if o else "pending")})
-        return {"kind": "policy", "people": people, "cells": cells, "stores": sorted({c["store"] for c in cells}),
+            done = (o and o["status"] == "done") or status.get(row["artifact_id"]) in ("deleted", "rebuilt")
+            done_n += bool(done or (o and o["status"] == "attested"))  # provider-held rows are handled, not proven
+            if row["subject"] in shown:
+                cells.append({**row, "status": ("redacted" if done else "failed" if o else "pending")})
+        return {"kind": "policy", "people": people[:POLICY_ROWS], "more_people": max(0, len(people) - POLICY_ROWS),
+                "cells": cells, "stores": sorted({row["store"] for row in rows}), "progress": {"done": done_n, "total": len(rows)},
                 "by_place": imp.get("by_place", {}), "result": r["intake"].get("result")}
     nodes, edges = {}, []
     residue_runs = {}

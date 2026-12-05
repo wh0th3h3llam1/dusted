@@ -157,8 +157,21 @@ def handle(w, text, scale=None):
         req = agents.get_request(w, pid)
         imp = req["intake"].get("impact", {})
         pol = req["intake"].get("policy", {})
+        if req["state"] == "NO_MATCH" and scale and scale.get("w") is not None:
+            # nobody in this workspace: run the same rule against the 100k-person dataset (parsed once, reused)
+            sw = scale["w"]
+            spid = policy.create_policy(sw, text, source="chat", prefix="POL-S", pol=pol)
+            scale["register"]([spid])
+            sreq = agents.get_request(sw, spid)
+            if sreq["state"] != "NO_MATCH":
+                t = sreq["intake"]["impact"]["totals"]
+                return _msg(w, "assistant",
+                            f"I read this as: {pol.get('summary', '').rstrip('.')}. No one in this workspace matches, but in the "
+                            f"{scale.get('people') or 100_000:,}-person dataset {t['people']:,} people do: {t['instances']:,} stored "
+                            f"values in {t['artifacts']:,} records across {t['stores']} stores. Here is the impact before anything changes.",
+                            {"type": "policy", "request_id": spid, "router": r.get("router"), "dataset": "scale"})
         if req["state"] == "NO_MATCH":
-            return _msg(w, "assistant", f"I read this as: {pol.get('summary', '').rstrip('.')}. No one in your data matches, so nothing would change.",
+            return _msg(w, "assistant", f"I read this as: {pol.get('summary', '').rstrip('.')}. No one in this workspace or the 100,000-person dataset matches, so nothing would change.",
                         {"type": "policy", "request_id": pid})
         t = imp["totals"]
         gone = sum(1 for p in imp["people"] if not p["artifacts"])

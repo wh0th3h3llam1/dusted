@@ -166,6 +166,7 @@ document.addEventListener('click', async e => {
     S.pin = null; refresh();
   } else if (t.dataset.open) { if (S.view !== 'work') show('work'); select(t.dataset.open); }
   else if (t.dataset.view) show(t.dataset.view);
+  else if (t.dataset.person) { D.src = 'workspace'; D.wsel = t.dataset.person; const b = $('#dBody'); if (b) b.innerHTML = ''; show('data'); }
   else if (t.dataset.trace) show('trace');
   else if (t.dataset.back) show('work');
   else if (t.dataset.step !== undefined) { S.pin = { rid: S.sel, idx: +t.dataset.step, key: stateKey(S.detail.request) }; renderCase(true); }
@@ -578,9 +579,55 @@ async function renderBench() {
 }
 
 /* ---------------- Data tab: the real 100k-person database, live ---------------- */
-const D = { page: 0, q: '', timer: null };
+const D = { page: 0, q: '', timer: null, src: 'workspace', wsel: null };
+// The Data tab shows two sources: this session's workspace (the people the chat and rules act on) and the separate
+// 100k-person file. Each person's records are shown with their live status, so a rule's effect is visible.
+function dataFrame() {
+  const root = $('#data');
+  if (!root.querySelector('#dBody')) root.innerHTML = `<div class="dsw" role="tablist" aria-label="Data source" id="dSw"></div><div id="dBody"></div>`;
+  $('#dSw').innerHTML = [['workspace', 'This workspace', 'the people chat and rules act on'], ['scale', '100k dataset', 'data/scale.db']]
+    .map(([k, l, h]) => `<button role="tab" aria-selected="${D.src === k}" class="${D.src === k ? 'on' : ''}" data-dsrc="${k}"><b>${l}</b><span>${h}</span></button>`).join('');
+  return $('#dBody');
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-dsrc]'); if (!b || b.dataset.dsrc === D.src) return;
+  D.src = b.dataset.dsrc; $('#dBody').innerHTML = ''; renderData();
+});
+async function renderWorkspaceData(el) {
+  const r = await api('/api/workspace/people').catch(() => null); if (!r) return;
+  if (!el.querySelector('#wTable')) {
+    el.innerHTML = `<div class="data-grid"><div><div class="panel"><div class="panel-head"><div><h3>This workspace: ${r.people.length} people</h3>
+        <p class="lede">Northwind's support memory for session <span class="id">${esc(r.session)}</span>. Erasures and rules from the chat change these records. Open anyone to see exactly what is still stored, and what the agent answers about them.</p></div></div>
+        <div class="tscroll"><table class="t dt" id="wTable"></table></div></div></div>
+      <div class="data-side"><div class="panel" id="wPerson"><h3>Pick a person</h3><p class="lede" style="margin:4px 0 0">Click a row to read their records, live.</p></div></div></div>`;
+  }
+  $('#wTable').innerHTML = `<thead><tr><th>Name</th><th>Company</th><th>Home</th><th class="r">Stored</th><th class="r">Removed or held</th><th class="r">Values redacted</th></tr></thead><tbody>${r.people.map(p => `<tr class="${D.wsel === p.id ? 'sel' : ''} ${p.stored ? '' : 'gone'}" data-wrow="${p.id}" tabindex="0">
+      <td><b>${esc(p.name)}</b> <span class="faint id">${p.id}</span></td><td>${esc(p.company)}</td><td>${esc(p.home)}, ${esc(p.region)}</td>
+      <td class="r num">${p.stored}</td><td class="r num ${p.removed ? 'rm' : 'faint'}">${p.removed}</td><td class="r num ${p.redacted ? 'rm' : 'faint'}">${p.redacted}</td></tr>`).join('')}</tbody>`;
+  if (D.wsel) pickWorkspacePerson(D.wsel, true);
+}
+async function pickWorkspacePerson(sid, quiet) {
+  D.wsel = sid;
+  const box = $('#wPerson'); if (!box) return;
+  if (!quiet) { box.innerHTML = `<p class="lead working">${Orb.html('searching', 20)}<span>Reading their records…</span></p>`; Orb.scan(box); }
+  const d = await api(`/api/workspace/person/${sid}`).catch(() => null); if (!d || D.wsel !== sid) return;
+  const lbl = { active: 'Stored', deleted: 'Deleted', rebuilt: 'Rebuilt', vendor_hold: "Provider's word", redacted: 'Redacted' };
+  const live = d.records.filter(a => a.status === 'active' || a.status === 'rebuilt');
+  const mark = t => esc(t).replace(/\[redacted\]/g, '<mark class="red">[redacted]</mark>');
+  const rows = d.records.map(a => `<li class="prow ${a.status}"><div class="prow-h"><i></i><b>${esc(STORE[a.store] || a.store)}</b>${a.shared ? '<span class="tag">shared</span>' : ''}<span class="prow-s">${esc(a.redacted && a.status === 'active' ? 'Value redacted' : lbl[a.status] || a.status)}</span></div>
+      <div class="prow-c">${a.content ? mark(a.content.slice(0, 180)) : 'Row emptied'}</div></li>`).join('');
+  box.innerHTML = `<div class="diff" style="margin-bottom:12px"><div><b>${esc(d.subject.name)} · ${esc(d.subject.company)}</b>${esc(d.subject.email)} · ${esc(d.subject.home)}, ${esc(d.subject.region)}</div></div>
+    <div class="acts-h">${live.length} of ${d.records.length} records still stored${d.records.some(a => a.redacted) ? ' · redacted values marked' : ''}</div><ul class="prows">${rows}</ul>
+    <div class="quote" style="margin-top:12px"><span class="faint">${esc(d.question)}</span><br>${mark(d.answer)}</div>`;
+}
+document.addEventListener('click', e => { const tr = e.target.closest('tr[data-wrow]'); if (tr) { document.querySelectorAll('#wTable tr.sel').forEach(x => x.classList.remove('sel')); tr.classList.add('sel'); pickWorkspacePerson(tr.dataset.wrow); } });
+document.addEventListener('keydown', e => { const tr = e.target.closest?.('tr[data-wrow]'); if (tr && e.key === 'Enter') tr.click(); });
 async function renderData() {
-  const el = $('#data');
+  const el = dataFrame();
+  if (D.src === 'workspace') {
+    await renderWorkspaceData(el);
+    clearTimeout(D.timer); D.timer = setTimeout(() => S.view === 'data' && renderData(), 3000); return;
+  }
   const sm = await api('/api/data/summary').catch(() => null); if (!sm) return;
   if (!sm.ready) {
     el.innerHTML = `<div class="panel"><h3>The 100k-person dataset</h3><p class="lede">${sm.error ? 'Could not load: ' + esc(sm.error) : `${Orb.html('working', 20)} Loading <span class="id">${esc(sm.path)}</span>${sm.size_mb ? '' : ': first run generates 100,000 people and about 1M rows, roughly 15 seconds'}…`}</p></div>`;

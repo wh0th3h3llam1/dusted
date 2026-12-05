@@ -440,3 +440,13 @@ td.rm{color:var(--red);font-weight:600}
 .prow.deleted .prow-c{color:var(--ink-3);font-style:italic}
 .prow.vendor_hold .prow-c{color:var(--ink-3)}
 #scalePerson .diff{grid-template-columns:1fr}
+
+/* Data tab source switch */
+.dsw{display:flex;gap:6px;margin:0 0 14px;padding:4px;background:var(--step);border-radius:12px;width:max-content;max-width:100%}
+.dsw button{display:flex;flex-direction:column;align-items:flex-start;padding:7px 14px;border-radius:9px;color:var(--ink-2);transition:background-color .2s var(--ease-out),color .2s var(--ease-out),box-shadow .2s var(--ease-out)}
+.dsw button b{font-weight:600;font-size:13.5px}
+.dsw button span{font-size:11.5px;color:var(--ink-3)}
+.dsw button.on{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgba(15,23,42,.08)}
+.dsw button:active{transform:scale(.98)}
+mark.red{background:var(--red-soft);color:var(--red);border-radius:4px;padding:0 3px;font-weight:600}
+.who-btn{padding:0;text-align:left;color:var(--ink)}.who-btn:hover b{color:var(--blue);text-decoration:underline;text-underline-offset:3px}

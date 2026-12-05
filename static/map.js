@@ -202,6 +202,7 @@
       }
     });
     fresh.sort((a, b) => (order[a.subject] - order[b.subject]) || (stores.indexOf(a.store) - stores.indexOf(b.store)));
+    el._gap = fresh.length > 40 ? Math.max(16, 6000 / fresh.length) : CELL;  // big rules play in about 6 seconds
     schedule(el, fresh.map(c => c.subject + '|' + c.store));
     pump(el, () => drawImpact(el));
   }
@@ -212,19 +213,25 @@
     cells.forEach(c => { byKey[c.subject + '|' + c.store] = c; });
     const next = el._q.length ? el._q.reduce((a, b) => a.at < b.at ? a : b).id : null;
     const max = Math.max(1, ...Object.values(g.by_place || {}));
-    const places = Object.entries(g.by_place || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) =>
+    const allPlaces = Object.entries(g.by_place || {}).sort((a, b) => b[1] - a[1]);
+    const morePlaces = allPlaces.length - 8;
+    const places = allPlaces.slice(0, 8).map(([k, v]) =>
       `<div class="place"><span>${esc(k)}</span><b class="num">${v} ${v === 1 ? 'person' : 'people'}</b><div class="bar"><i style="width:${v / max * 100}%"></i></div></div>`).join('');
-    const rows = people.map(p => `<tr class="${p.artifacts ? '' : 'gone'} ${next && next.startsWith(p.id + '|') ? 'busy' : ''}"><td class="who"><b>${esc(p.name)}</b><span>${esc(p.home)} · ${esc(p.tenant)}${p.artifacts ? '' : ' · already erased'}</span></td>
+    const rows = people.map(p => `<tr class="${p.artifacts ? '' : 'gone'} ${next && next.startsWith(p.id + '|') ? 'busy' : ''}"><td class="who"><button class="link who-btn" data-person="${p.id}" title="See what is still stored about ${esc(p.name)}"><b>${esc(p.name)}</b></button><span>${esc(p.home)} · ${esc(p.tenant)}${p.artifacts ? '' : ' · already erased'}</span></td>
       ${stores.map(s => {
         const k = p.id + '|' + s, c = byKey[k]; if (!c) return '<td><span class="cell none">·</span></td>';
         const st = el._shown[k], age = el._since[k] ? t - el._since[k] : Infinity;
         const cls = `${st}${k === next ? ' targeted' : ''}${age < 900 ? ' just' : ''}`;
         return `<td><span class="cell ${cls}" style="${age < 900 ? `animation-delay:-${Math.round(age)}ms` : ''}" title="${esc(c.artifact_id)}">${st === 'redacted' ? '<svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 8.5l2.5 2.5L12 5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>' : c.hits}</span></td>`;
       }).join('')}</tr>`).join('');
-    const total = cells.length, done = cells.filter(c => el._shown[c.subject + '|' + c.store] === 'redacted').length;
-    const stat = el._q.length ? `<div class="mapstat on"><span class="ms-dot"></span><b>Removing values</b><span>${done} of ${total} records done</span><span class="ms-bar"><i style="width:${done / Math.max(1, total) * 100}%"></i></span></div>` : '';
-    el.innerHTML = `${stat}<div class="grid2" style="grid-template-columns:240px 1fr"><div><p class="faint" style="margin:0 0 10px;font-size:12.5px">Where the people live</p><div class="places">${places || '<span class="faint">No one matched</span>'}</div></div>
-      <div style="overflow-x:auto" data-lenis-prevent-horizontal><table class="matrix"><thead><tr><th>Person</th>${stores.map(s => `<th>${esc(STORE[s] || s)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div></div>`;
+    const vdone = cells.filter(c => el._shown[c.subject + '|' + c.store] === 'redacted').length;
+    const total = g.progress ? g.progress.total : cells.length;
+    const done = g.progress && cells.length ? Math.min(g.progress.done, Math.round(vdone / cells.length * total)) : vdone;
+    const n = x => Number(x).toLocaleString('en-US');
+    const more = g.more_people ? `<tr class="more"><td class="who" colspan="${stores.length + 1}"><span>…and ${n(g.more_people)} more ${g.more_people === 1 ? 'person' : 'people'}, handled the same way</span></td></tr>` : '';
+    const stat = el._q.length ? `<div class="mapstat on"><span class="ms-dot"></span><b>Removing values</b><span>${n(done)} of ${n(total)} records done</span><span class="ms-bar"><i style="width:${done / Math.max(1, total) * 100}%"></i></span></div>` : '';
+    el.innerHTML = `${stat}<div class="grid2" style="grid-template-columns:240px 1fr"><div><p class="faint" style="margin:0 0 10px;font-size:12.5px">Where the people live</p><div class="places">${places || '<span class="faint">No one matched</span>'}${morePlaces > 0 ? `<p class="faint" style="font-size:12.5px;margin:6px 0 0">+${morePlaces} more places</p>` : ''}</div></div>
+      <div style="overflow-x:auto" data-lenis-prevent-horizontal><table class="matrix"><thead><tr><th>Person</th>${stores.map(s => `<th>${esc(STORE[s] || s)}</th>`).join('')}</tr></thead><tbody>${rows}${more}</tbody></table></div></div>`;
   }
 
   window.DustMap = { erasure, impact, busy: el => !!(el && el._q && el._q.length) };

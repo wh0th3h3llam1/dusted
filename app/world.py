@@ -4,6 +4,7 @@ import json
 import re
 import sqlite3
 import threading
+from contextlib import contextmanager
 import time
 
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -153,6 +154,7 @@ class World:
         self.chat = []  # operator chat transcript (cards reference request ids)
         self.src_text = {}  # request_id -> {subject_id: source text}; in-memory only, for semantic matching
         self.fps = {}  # request_id -> {subject_id: fingerprints}; in-memory only, never persisted
+        self._defer = 0  # >0 while inside batch(): commits wait until the batch ends
         self._fence = None  # cached set of fenced artifact ids, invalidated on lineage/revocation writes
         with self.lock:
             self.conn.executescript(SCHEMA)
@@ -174,8 +176,22 @@ class World:
             self._fence = None
         with self.lock:
             cur = self.conn.execute(sql, args)
-            self.conn.commit()
+            if not self._defer:
+                self.conn.commit()
             return cur.lastrowid
+
+    @contextmanager
+    def batch(self):
+        """Group many writes into one commit (one fsync) instead of one per statement. Hold it briefly:
+        the lock blocks other readers until the batch commits."""
+        with self.lock:
+            self._defer += 1
+            try:
+                yield
+            finally:
+                self._defer -= 1
+                if not self._defer:
+                    self.conn.commit()
 
     # ---------- lineage ----------
     def parents(self, aid):

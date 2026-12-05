@@ -74,10 +74,10 @@ def parse_policy(w, text):
     for t in TENANTS:
         if t in low:
             flt["tenant"] = t
-    m = re.search(r"(?:under|younger than|below)\s+(\d+)", low)
+    m = re.search(r"(?:under|younger than|below)\s+(?:the\s+)?(?:age\s+(?:of\s+)?)?(\d+)", low)
     if m or re.search(r"\bminors?\b", low):
         flt["age_lt"] = int(m.group(1)) if m else 18
-    m = re.search(r"(?:over|older than|above)\s+(\d+)", low)
+    m = re.search(r"(?:over|older than|above)\s+(?:the\s+)?(?:age\s+(?:of\s+)?)?(\d+)", low)
     if m:
         flt["age_gte"] = int(m.group(1)) + 1
     action = "redact" if field else "erase"
@@ -101,22 +101,23 @@ def _summary(d):
 
 
 def match_subjects(w, flt):
-    out = []
-    for s in w.q("SELECT * FROM subjects ORDER BY id"):
-        if flt.get("region") and (s["region"] or "").lower() != flt["region"].lower():
-            continue
-        if flt.get("country") and (s["country"] or "").lower() not in (flt["country"].lower(), "usa" if flt["country"].lower() in ("us", "united states", "united states of america") else "_"):
-            continue
-        if flt.get("city") and (s["home"] or "").lower() != flt["city"].lower():
-            continue
-        if flt.get("tenant") and s["tenant"] != flt["tenant"]:
-            continue
-        if flt.get("age_lt") is not None and not s["age"] < int(flt["age_lt"]):
-            continue
-        if flt.get("age_gte") is not None and not s["age"] >= int(flt["age_gte"]):
-            continue
-        out.append(s)
-    return out
+    """Structured filter over identity records, pushed into SQL so it stays fast on 100k people."""
+    where, args = [], []
+    if flt.get("region"):
+        where.append("lower(region)=?"); args.append(flt["region"].lower())
+    if flt.get("country"):
+        c = flt["country"].lower()
+        where.append("lower(country)=?"); args.append("usa" if c in ("us", "united states", "united states of america") else c)
+    if flt.get("city"):
+        where.append("lower(home)=?"); args.append(flt["city"].lower())
+    if flt.get("tenant"):
+        where.append("tenant=?"); args.append(flt["tenant"])
+    if flt.get("age_lt") is not None:
+        where.append("age<?"); args.append(int(flt["age_lt"]))
+    if flt.get("age_gte") is not None:
+        where.append("age>=?"); args.append(int(flt["age_gte"]))
+    sql = "SELECT * FROM subjects" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id"
+    return w.q(sql, tuple(args))
 
 
 def lineage_artifacts(w, sid):
@@ -126,6 +127,16 @@ def lineage_artifacts(w, sid):
         ids += w.descendants(s)
     arts = [w.artifact(i) for i in dict.fromkeys(ids)]
     return [a for a in arts if a and a["status"] in ("active", "rebuilt")]
+
+
+def _field_has(field, content, val):
+    """True when the field itself still carries this value ("age 64", "Age: 64"), not when the number merely
+    appears elsewhere in the text, such as a house number."""
+    for p, _ in FIELDS[field]["patterns"]:
+        for m in re.finditer(p, content or ""):
+            if re.search(r"\b" + re.escape(val) + r"\b", m.group(0)):
+                return True
+    return False
 
 
 def _masked(field, content):
@@ -175,13 +186,13 @@ def impact(w, pol, subjects):
                                            "instances": sum(r["hits"] for r in rows), "stores": len(by_store)}}
 
 
-def create_policy(w, text, source="chat"):
-    n = len(w.q("SELECT id FROM requests WHERE scope='policy'"))
-    pid = f"POL-{2001 + n}"
+def create_policy(w, text, source="chat", prefix="POL-", pol=None):
+    n = len(w.q("SELECT id FROM requests WHERE scope='policy' AND id LIKE ?", (prefix + "%",)))
+    pid = f"{prefix}{2001 + n}"
     now = time.time()
     w.x("INSERT INTO requests VALUES(?,?,?,?,?,?,?,?,?,?)", (pid, None, None, "policy", source, "PARSING", "{}", "[]", now, now))
     with span(w, pid, 1, "Policy", "parse_regulation") as s:
-        pol = parse_policy(w, text)
+        pol = dict(pol) if pol else parse_policy(w, text)
         s.update(parser=pol.get("parser"), field=pol.get("field"), action=pol.get("action"),
                  filter=pol.get("filter"), jurisdiction=pol.get("jurisdiction"))
     with span(w, pid, 1, "Discovery", "match_people") as s:
@@ -246,8 +257,13 @@ def apply_policy(w, pid):
 
     def work(store, rows):
         with span(w, pid, 1, f"Worker:{store}", "redact_field", store=store, ops=len(rows)) as s:
-            done = 0
-            for r in rows:
+            done, bt = 0, None
+            for i, r in enumerate(rows):
+                if i % 100 == 0:  # commit every 100 rows: progress stays visible and writes stay fast
+                    if bt:
+                        bt.__exit__(None, None, None)
+                    bt = w.batch()
+                    bt.__enter__()
                 a = w.artifact(r["artifact_id"])
                 if not a or a["status"] not in ("active", "rebuilt"):
                     continue
@@ -264,6 +280,8 @@ def apply_policy(w, pid):
                 w.x("INSERT INTO operations(request_id,run,artifact_id,store,action,status,reason,attempts,ts) "
                     "VALUES(?,?,?,?,?,?,?,?,?)", (pid, 1, a["id"], store, "redact", "done" if ok else "failed",
                                                   f"{field} x{r['hits']}", 1, time.time()))
+            if bt:
+                bt.__exit__(None, None, None)
             s.update(done=done, failed=len(rows) - done)
 
     set_state(w, pid, "REDACTING")
@@ -272,17 +290,20 @@ def apply_policy(w, pid):
     set_state(w, pid, "VERIFYING")
     subs = [w.subject(s) for s in sids]
     with span(w, pid, 1, "Verifier", "field_rescan") as s:
-        residue = []
+        residue, tenant_rows = [], {}
         for sub in subs:
             for a in lineage_artifacts(w, sub["id"]):
                 if field_hits(field, a["content"]):
                     residue.append({"artifact_id": a["id"], "store": a["store"], "subject": sub["id"], "linked": True})
             val = _value(sub, field, w)
             if val:  # unlinked copies: the person's name next to the value anywhere in the tenant
-                for a in w.q("SELECT id, store, content FROM artifacts WHERE tenant=? AND status IN ('active','rebuilt')",
-                             (sub["tenant"],)):
-                    if sub["name"] in a["content"] and re.search(r"\b" + re.escape(val) + r"\b", a["content"]) \
-                            and a["id"] not in {x["artifact_id"] for x in residue}:
+                if sub["tenant"] not in tenant_rows:
+                    tenant_rows[sub["tenant"]] = w.q("SELECT id, store, content FROM artifacts WHERE tenant=? AND "
+                                                     "status IN ('active','rebuilt')", (sub["tenant"],))
+                for a in tenant_rows[sub["tenant"]]:
+                    if sub["name"] in a["content"] and _field_has(field, a["content"], val) \
+                            and a["id"] not in {x["artifact_id"] for x in residue} \
+                            and not (w.lineage_subjects(a["id"]) - {sub["id"]}):
                         residue.append({"artifact_id": a["id"], "store": a["store"], "subject": sub["id"], "linked": False})
         s.update(scanned_people=len(subs), residue=len(residue))
         if residue:
@@ -304,7 +325,10 @@ def apply_policy(w, pid):
     with span(w, pid, 1, "Verifier", "utility_check") as s:
         util = []
         tenants = sorted({x["tenant"] for x in subs})
-        others = [x for x in w.q("SELECT * FROM subjects ORDER BY id") if x["id"] not in sids and x["tenant"] in tenants][:2]
+        others = []
+        for t in tenants:
+            others += w.q(f"SELECT * FROM subjects WHERE tenant=? ORDER BY id LIMIT {len(sids) + 2}", (t,))
+        others = [x for x in others if x["id"] not in set(sids)][:2]
         for o in others:
             o["aliases"] = json.loads(o["aliases"])
             val = _value(o, field, w)
