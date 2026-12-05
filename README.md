@@ -14,7 +14,7 @@ All data in this demo is **synthetic**. Email/ticket/privacy-platform triggers a
 cd D:\Code\Hackathons\dusted
 .venv\Scripts\python -m uvicorn app.api:app --port 8790
 ```
-Open http://localhost:8790. `.env` needs `OPENAI_API_KEY` (optional `OPENAI_MODEL`, default `gpt-4o-mini`).
+Open http://localhost:8790 for the landing page and http://localhost:8790/app for the console. `.env` needs `OPENAI_API_KEY` (optional `OPENAI_MODEL`, default `gpt-4o-mini`).
 Without a key (or with `DUSTED_OFFLINE=1`) every agent falls back to a deterministic mode, labeled in the UI.
 
 ```powershell

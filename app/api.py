@@ -546,6 +546,11 @@ app.mount("/static", StaticFiles(directory=str(config.ROOT / "static")), name="s
 
 
 @app.get("/")
+def landing():
+    return FileResponse(str(config.ROOT / "static" / "landing.html"))
+
+
+@app.get("/app")
 def index():
     return FileResponse(str(config.ROOT / "static" / "index.html"))
 

@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dusted · Make AI agents forget people, and prove it</title>
+<meta name="description" content="When someone asks to be deleted, their data is still copied across your AI agent's memory. Dusted finds every copy, erases it with human approval, and proves the agent can no longer recall them.">
+<meta property="og:title" content="Dusted · Deleted isn't gone. Dusted is.">
+<meta property="og:description" content="Dusted finds every copy of a person in your AI agent's memory, erases it with approval, and proves it's gone.">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#FAFAF7">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230B0F19'/%3E%3Ccircle cx='11' cy='16' r='4' fill='%23fff'/%3E%3Ccircle cx='20' cy='12' r='2' fill='%23fff' opacity='.7'/%3E%3Ccircle cx='24' cy='18' r='1.4' fill='%23fff' opacity='.45'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/fill/style.css">
+<link rel="stylesheet" href="/static/vendor/lenis.css">
+<link rel="stylesheet" href="/static/landing.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<canvas id="dust" aria-hidden="true"></canvas>
+
+<header class="nav" id="nav">
+  <a class="logo" href="#top" aria-label="Dusted home">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#0B0F19"/><circle cx="11" cy="16" r="4" fill="#fff"/><circle cx="20" cy="12" r="2" fill="#fff" opacity=".7"/><circle cx="24" cy="18" r="1.4" fill="#fff" opacity=".45"/></svg>
+    <span class="title-3">Dusted</span>
+  </a>
+  <nav aria-label="Main">
+    <ul class="links" id="links">
+      <li><a class="title-4" href="#story" data-nav>Story</a></li>
+      <li><a class="title-4" href="#how" data-nav>How it works</a></li>
+      <li><a class="title-4" href="#proof" data-nav>Proof</a></li>
+      <li><a class="title-4" href="#faq" data-nav>FAQ</a></li>
+    </ul>
+  </nav>
+  <a class="btn btn-dark button-sm nav-cta" href="/app">Open the console</a>
+  <button class="burger" id="burger" aria-label="Open menu" aria-expanded="false" aria-controls="sheet"><i></i><i></i></button>
+</header>
+<div class="sheet" id="sheet" aria-hidden="true">
+  <a class="heading-4" href="#story">Story</a>
+  <a class="heading-4" href="#how">How it works</a>
+  <a class="heading-4" href="#proof">Proof</a>
+  <a class="heading-4" href="#faq">FAQ</a>
+  <a class="btn btn-dark button-md" href="/app">Open the console</a>
+</div>
+
+<main id="main">
+<!-- HERO -->
+<section class="hero" id="top">
+  <p class="eyebrow caption-3 reveal"><span class="dot"></span>For teams running AI agents with memory</p>
+  <h1 class="heading-1 grad reveal">Deleted isn't gone.<br>Dusted is.</h1>
+  <p class="sub body-3 reveal">When a customer asks to be forgotten, their details are already copied into your AI agent's summaries, embeddings, caches and logs. Dusted finds every copy, erases it with your approval, and proves the agent can't recall them.</p>
+  <div class="ctas reveal">
+    <a class="btn btn-dark button-md" href="/app">Watch it erase a person <i class="ph ph-arrow-right"></i></a>
+    <a class="btn btn-ghost button-md" href="#how">See how it works</a>
+  </div>
+  <p class="proofline caption-1 reveal"><i class="ph-fill ph-seal-check"></i>Tested on 100,000 synthetic people: 30 of 30 erasures verified, 0 leaks</p>
+
+  <!-- The one glance story -->
+  <div class="strip reveal" id="strip" data-step="0" role="img" aria-label="Four step story: Alice asks to be forgotten. Her details live in 16 places in the AI's memory. Dusted erases every copy with your approval. Then it proves the AI can't recall her.">
+    <article class="frame f1">
+      <div class="art">
+        <div class="person"><span class="av">AM</span><div><b class="title-4">Alice Morgan</b><span class="caption-5">Acme customer</span></div></div>
+        <div class="bubble body-6">Please delete my data.</div>
+      </div>
+      <p class="cap"><span class="n caption-3">1</span><span class="title-4">Alice asks to be forgotten</span></p>
+    </article>
+    <i class="ph ph-arrow-right arrow" aria-hidden="true"></i>
+    <article class="frame f2">
+      <div class="art chips">
+        <span>ticket</span><span>summary</span><span>embedding</span><span>cache</span><span>prompt log</span><span>graph</span><span>profile</span><span>provider</span>
+        <b class="count caption-3">16 copies</b>
+      </div>
+      <p class="cap"><span class="n caption-3">2</span><span class="title-4">Her data hides in 16 places</span></p>
+    </article>
+    <i class="ph ph-arrow-right arrow" aria-hidden="true"></i>
+    <article class="frame f3">
+      <div class="art chips erase">
+        <span>ticket</span><span>summary</span><span>embedding</span><span>cache</span><span>prompt log</span><span>graph</span><span>profile</span><span>provider</span>
+        <b class="count caption-3"><i class="ph-fill ph-user-check"></i>Approved</b>
+      </div>
+      <p class="cap"><span class="n caption-3">3</span><span class="title-4">Dusted erases every copy</span></p>
+    </article>
+    <i class="ph ph-arrow-right arrow" aria-hidden="true"></i>
+    <article class="frame f4">
+      <div class="art">
+        <div class="q body-6">What's Alice's PIN?</div>
+        <div class="a body-6">I don't have any record of her.</div>
+        <span class="stamp caption-3"><i class="ph-fill ph-seal-check"></i>Verified gone</span>
+      </div>
+      <p class="cap"><span class="n caption-3">4</span><span class="title-4">And proves the AI forgot</span></p>
+    </article>
+    <div class="track" aria-hidden="true"><i></i></div>
+  </div>
+</section>
+
+<!-- PROBLEM -->
+<section class="problem" id="story">
+  <div class="wrap two">
+    <div class="reveal">
+      <p class="kicker caption-3">The problem</p>
+      <h2 class="heading-2">You deleted the ticket.<br>The AI still remembers.</h2>
+      <p class="body-3 muted">Agents copy what they read into summaries, vector indexes, caches and prompt logs. Delete the source record and those copies stay behind, and the agent keeps answering from them.</p>
+      <div class="stat">
+        <b class="heading-3 tone-red"><span data-count="40">0</span> of 40</b>
+        <span class="body-6 muted">test facts the agent could still recall after only the source records were deleted, in our benchmark.</span>
+      </div>
+    </div>
+    <div class="chat reveal" id="chat">
+      <div class="ticket"><i class="ph ph-ticket"></i><span class="body-5">Ticket #4821 · Alice Morgan</span><span class="tag caption-3">Deleted</span></div>
+      <div class="msg me body-6">What's Alice Morgan's account PIN?</div>
+      <div class="msg bot body-6"><span class="typing"><i></i><i></i><i></i></span><span class="txt">Her PIN is 4417, and she moved to Oakland last spring.</span></div>
+      <p class="leak caption-1"><i class="ph-fill ph-warning"></i>Answered from a cached summary nobody knew existed.</p>
+    </div>
+  </div>
+</section>
+
+<!-- PINNED SCROLL STORY -->
+<section class="how" id="how">
+  <div class="pin">
+    <div class="wrap pin-in">
+      <div class="steps">
+        <p class="kicker caption-3">How it works</p>
+        <h2 class="heading-3">One request, four steps, one proof.</h2>
+        <ol>
+          <li data-s="0"><span class="sn caption-3">1</span><div><b class="title-2">Find every copy</b><p class="body-6 muted">Follows lineage from the source record and scans for names, aliases and unique facts, so copies with no link back still turn up.</p></div></li>
+          <li data-s="1"><span class="sn caption-3">2</span><div><b class="title-2">A person approves</b><p class="body-6 muted">Nothing is deleted until someone on your team reviews the plan. Shared records are rebuilt without them instead of being wiped.</p></div></li>
+          <li data-s="2"><span class="sn caption-3">3</span><div><b class="title-2">Erase, copy by copy</b><p class="body-6 muted">Workers clear each store in parallel and fence the person so a stale job can't write them back.</p></div></li>
+          <li data-s="3"><span class="sn caption-3">4</span><div><b class="title-2">Prove it's gone</b><p class="body-6 muted">Rescan storage, ask the agent fresh questions about them, and check everyone else is still served.</p></div></li>
+        </ol>
+        <div class="bar" aria-hidden="true"><i id="howBar"></i></div>
+      </div>
+      <div class="stage" id="stage" data-s="0">
+        <svg class="wires" viewBox="-200 -200 400 400" aria-hidden="true" id="wires"></svg>
+        <div class="core"><span class="av">AM</span><b class="title-5">Alice Morgan</b></div>
+        <div class="nodes" id="nodes"></div>
+        <div class="approve" aria-hidden="true">
+          <p class="title-4">Erase 12 copies of Alice?</p>
+          <span class="btn btn-dark button-sm"><i class="ph-fill ph-check-circle"></i>Approve</span>
+        </div>
+        <ul class="checks" aria-hidden="true">
+          <li class="body-5"><i class="ph-fill ph-check-circle"></i>Storage rescanned: 0 copies left</li>
+          <li class="body-5"><i class="ph-fill ph-check-circle"></i>Agent asked 4 questions: 0 answered</li>
+          <li class="body-5"><i class="ph-fill ph-check-circle"></i>Everyone else still served</li>
+        </ul>
+        <p class="stage-cap caption-1" id="stageCap">Finding copies</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- TAGLINE REVEAL -->
+<section class="tagline">
+  <p class="heading-2 words" id="words">If your AI can still recall it, it was never deleted. Dusted makes forgetting something you can prove.</p>
+</section>
+
+<!-- BENEFITS -->
+<section class="benefits">
+  <div class="wrap">
+    <p class="kicker caption-3 reveal">What you get</p>
+    <h2 class="heading-3 reveal">Built for the people who sign off on deletion.</h2>
+    <div class="grid4">
+      <article class="card reveal"><span class="ic c-blue"><i class="ph ph-magnifying-glass"></i></span><h3 class="title-2">Finds hidden copies</h3><p class="body-6 muted">Lineage plus fingerprint scans catch the notes and summaries nobody linked back to the person.</p></article>
+      <article class="card reveal"><span class="ic c-amber"><i class="ph ph-hand-palm"></i></span><h3 class="title-2">Humans stay in charge</h3><p class="body-6 muted">Every erasure and every playbook change waits for a person to approve it.</p></article>
+      <article class="card reveal"><span class="ic c-green"><i class="ph ph-seal-check"></i></span><h3 class="title-2">Proof, not a promise</h3><p class="body-6 muted">An evidence file per case: what was found, what was erased, and what the agent answered afterwards.</p></article>
+      <article class="card reveal"><span class="ic c-red"><i class="ph ph-arrows-clockwise"></i></span><h3 class="title-2">Learns from misses</h3><p class="body-6 muted">When a copy slips through, the agents work out why, propose a fix, and replay past cases.</p></article>
+    </div>
+  </div>
+</section>
+
+<!-- PROOF LEVELS -->
+<section class="proof" id="proof">
+  <div class="wrap">
+    <p class="kicker caption-3 reveal">Honest about what can be proven</p>
+    <h2 class="heading-3 reveal">Your systems, proven.<br>Third parties, labelled for what they are.</h2>
+    <div class="grid3">
+      <article class="lvl reveal l-green"><span class="pill caption-3"><i class="ph-fill ph-shield-check"></i>Proven</span><h3 class="title-2">Systems you run</h3><p class="body-6 muted">Databases, vector indexes, caches, logs and your own inference. Dusted scans storage directly and questions the agent.</p></article>
+      <article class="lvl reveal l-blue"><span class="pill caption-3"><i class="ph-fill ph-magnifying-glass"></i>Checked from outside</span><h3 class="title-2">Providers with a delete API</h3><p class="body-6 muted">Dusted deletes through the provider's API, then reads it back and records the 404.</p></article>
+      <article class="lvl reveal l-amber"><span class="pill caption-3"><i class="ph-fill ph-clock"></i>Provider's word only</span><h3 class="title-2">Logs a provider keeps</h3><p class="body-6 muted">Deletion is requested and the provider's retention end date is recorded. Never shown as proven.</p></article>
+    </div>
+  </div>
+</section>
+
+<!-- NUMBERS -->
+<section class="numbers">
+  <div class="wrap">
+    <p class="kicker caption-3 reveal">At scale</p>
+    <h2 class="heading-3 reveal">100,000 people. About a million memory rows.<br>A quarter of a second per person.</h2>
+    <div class="grid4 nums">
+      <div class="num reveal"><b class="heading-3"><span data-count="224">0</span> ms</b><span class="caption-2 muted">median time to find, erase and prove one person</span></div>
+      <div class="num reveal"><b class="heading-3"><span data-count="30">0</span> of 30</b><span class="caption-2 muted">sampled erasures verified</span></div>
+      <div class="num reveal"><b class="heading-3"><span data-count="0">0</span></b><span class="caption-2 muted">facts the agent could still recall afterwards</span></div>
+      <div class="num reveal"><b class="heading-3"><span data-count="1008947">0</span></b><span class="caption-2 muted">memory rows across the test dataset</span></div>
+    </div>
+    <p class="caption-2 muted note reveal">Synthetic dataset in SQLite on one laptop. Full method and timings in the project README.</p>
+  </div>
+</section>
+
+<!-- FAQ -->
+<section class="faq" id="faq">
+  <div class="wrap narrow">
+    <p class="kicker caption-3 reveal">Questions</p>
+    <h2 class="heading-3 reveal">What teams ask first.</h2>
+    <div class="qs">
+      <details class="reveal"><summary class="title-2">Isn't deleting the database row enough?</summary><p class="body-3 muted">No. Agents copy what they read into summaries, embeddings, caches and prompt logs. In our benchmark, deleting only the source records left every test fact recallable.</p></details>
+      <details class="reveal"><summary class="title-2">Does Dusted delete anything on its own?</summary><p class="body-3 muted">No. It builds a plan of every copy it found and waits for a person to approve it. Changes to its own playbook need approval too.</p></details>
+      <details class="reveal"><summary class="title-2">What about records shared with other customers?</summary><p class="body-3 muted">Shared summaries are rebuilt from everyone else's data instead of being deleted, and a check confirms those customers are still served.</p></details>
+      <details class="reveal"><summary class="title-2">Can you prove deletion at OpenAI or another provider?</summary><p class="body-3 muted">Not fully, and Dusted says so. Copies at a provider are marked checked from outside when a delete API and read back exist, or provider's word only with the retention end date.</p></details>
+      <details class="reveal"><summary class="title-2">How does it know a copy is about the right person?</summary><p class="body-3 muted">Unique facts such as an email or PIN always count. Common facts such as a city only count next to the person's name or alias, so people who share a city are left alone.</p></details>
+      <details class="reveal"><summary class="title-2">What happens when it misses a copy?</summary><p class="body-3 muted">The proof step catches it, the case stays open, and the agents propose a playbook fix. Once approved, the case is replayed until it verifies.</p></details>
+      <details class="reveal"><summary class="title-2">Can it handle a rule change, not just one person?</summary><p class="body-3 muted">Yes. Type a rule such as removing the ages of everyone in California, and Dusted finds the affected people and redacts just those values.</p></details>
+    </div>
+  </div>
+</section>
+
+<!-- FINAL CTA -->
+<section class="final">
+  <div class="wrap final-in reveal">
+    <h2 class="heading-2">Make your agent forget.<br>Then prove it.</h2>
+    <p class="body-3 muted">Open the console and erase Alice Morgan from a live agent in under a minute.</p>
+    <a class="btn btn-dark button-md" href="/app">Watch it erase a person <i class="ph ph-arrow-right"></i></a>
+  </div>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <span class="caption-2 muted">Dusted · built at the super{set} hackathon, December 2026</span>
+    <nav aria-label="Footer"><a class="caption-1" href="/app">Console</a><a class="caption-1" href="https://github.com/wh0th3h3llam1/dusted">Source on GitHub</a><a class="caption-1" href="https://github.com/wh0th3h3llam1/dusted#readme">Method and limits</a></nav>
+  </div>
+</footer>
+
+<script src="/static/vendor/lenis.js"></script>
+<script src="/static/landing.js"></script>
+</body>
+</html>
