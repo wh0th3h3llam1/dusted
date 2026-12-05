@@ -1,0 +1,19 @@
+# Render Blueprint: one always-on Python web service. Dusted keeps live case state in memory, so it must run
+# as a single process (one uvicorn worker), not as serverless functions.
+services:
+  - type: web
+    name: dusted
+    runtime: python
+    plan: starter          # free works too, but sleeps when idle and has 512 MB RAM
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.api:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.13.1"
+      - key: OPENAI_API_KEY
+        sync: false        # set the value in the Render dashboard; never commit it
+      - key: OPENAI_MODEL
+        value: gpt-4o-mini
+      - key: DUSTED_SCALE_PEOPLE
+        value: "100000"    # size of the synthetic dataset built on first boot; lower it on the free plan

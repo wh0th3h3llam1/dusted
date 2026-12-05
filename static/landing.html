@@ -31,6 +31,7 @@
       <li><a class="title-4" href="#story" data-nav>Story</a></li>
       <li><a class="title-4" href="#how" data-nav>How it works</a></li>
       <li><a class="title-4" href="#proof" data-nav>Proof</a></li>
+      <li><a class="title-4" href="#compare" data-nav>Compare</a></li>
       <li><a class="title-4" href="#faq" data-nav>FAQ</a></li>
     </ul>
   </nav>
@@ -41,6 +42,7 @@
   <a class="heading-4" href="#story">Story</a>
   <a class="heading-4" href="#how">How it works</a>
   <a class="heading-4" href="#proof">Proof</a>
+  <a class="heading-4" href="#compare">Compare</a>
   <a class="heading-4" href="#faq">FAQ</a>
   <a class="btn btn-dark button-md" href="/app">Open the console</a>
 </div>
@@ -182,18 +184,62 @@
   </div>
 </section>
 
-<!-- NUMBERS -->
-<section class="numbers">
+<!-- LANDSCAPE -->
+<section class="landscape" id="compare">
   <div class="wrap">
-    <p class="kicker caption-3 reveal">At scale</p>
-    <h2 class="heading-3 reveal">100,000 people. About a million memory rows.<br>A quarter of a second per person.</h2>
-    <div class="grid4 nums">
-      <div class="num reveal"><b class="heading-3"><span data-count="224">0</span> ms</b><span class="caption-2 muted">median time to find, erase and prove one person</span></div>
-      <div class="num reveal"><b class="heading-3"><span data-count="30">0</span> of 30</b><span class="caption-2 muted">sampled erasures verified</span></div>
-      <div class="num reveal"><b class="heading-3"><span data-count="0">0</span></b><span class="caption-2 muted">facts the agent could still recall afterwards</span></div>
-      <div class="num reveal"><b class="heading-3"><span data-count="1008947">0</span></b><span class="caption-2 muted">memory rows across the test dataset</span></div>
+    <p class="kicker caption-3 reveal">Where Dusted fits</p>
+    <h2 class="heading-3 reveal">Others keep data out or track the request.<br>Dusted erases it and proves it.</h2>
+    <div class="land reveal">
+      <div class="plot" id="plot" role="group" aria-label="Positioning chart. Horizontal axis: prevent data entering AI, to remove it after it is copied. Vertical axis: deletion is tracked, to forgetting is proven.">
+        <span class="ax ax-x caption-3">Prevent data entering AI <i class="ph ph-arrow-right"></i> Remove it after it's copied</span>
+        <span class="ax ax-y caption-3">Request tracked <i class="ph ph-arrow-right"></i> Forgetting proven</span>
+        <div class="grid-lines" aria-hidden="true"></div>
+        <div class="pts">
+        <button class="bub b-vault" style="--x:16%;--y:30%;--d:0ms" data-k="vault"><span class="caption-3">PII vaults and redaction</span></button>
+        <button class="bub b-ops" style="--x:48%;--y:22%;--d:90ms" data-k="ops"><span class="caption-3">Privacy request platforms</span></button>
+        <button class="bub b-mem" style="--x:70%;--y:40%;--d:180ms" data-k="mem"><span class="caption-3">Agent memory layers</span></button>
+        <button class="bub b-unl" style="--x:58%;--y:64%;--d:270ms" data-k="unl"><span class="caption-3">Model unlearning</span></button>
+        <button class="bub b-dusted" style="--x:86%;--y:88%;--d:420ms" data-k="dusted"><span class="caption-3"><b>Dusted</b></span></button>
+        </div>
+      </div>
+      <aside class="land-card" id="landCard" aria-live="polite">
+        <span class="lc-tag caption-3" id="lcTag">Dusted</span>
+        <h3 class="title-2" id="lcTitle">Erases a person from AI memory, then proves it</h3>
+        <p class="body-6 muted" id="lcBody">Finds every derived copy in summaries, embeddings, caches and logs, erases it with approval, and questions the agent to prove it can no longer recall them.</p>
+        <p class="caption-2" id="lcNames"></p>
+        <p class="caption-2 lc-rel" id="lcRel">Works alongside every category on this chart.</p>
+        <p class="caption-5 muted lc-hint">Hover or tap a circle to compare.</p>
+      </aside>
     </div>
-    <p class="caption-2 muted note reveal">Synthetic dataset in SQLite on one laptop. Full method and timings in the project README.</p>
+    <p class="caption-5 muted note reveal">Our read of each category's main focus, from public product pages. Placement is approximate and products often span categories.</p>
+  </div>
+</section>
+
+<!-- NUMBERS -->
+<section class="numbers" id="scale">
+  <div class="wrap scale-in">
+    <div class="globe-box reveal">
+      <canvas id="globe" aria-label="A rotating cloud of memory rows. One person's copies light up, are linked together, then turn to dust." role="img"></canvas>
+      <p class="globe-cap caption-1" id="globeCap"><span class="gdot"></span><span id="globeTxt">Searching 1,008,947 memory rows</span></p>
+      <p class="globe-hint caption-5">Drag to rotate</p>
+    </div>
+    <div class="scale-txt">
+      <p class="kicker caption-3 reveal">At scale</p>
+      <h2 class="heading-3 reveal">100,000 people. About a million memory rows. A quarter of a second per person.</h2>
+      <div class="nums2">
+        <div class="num reveal"><b class="heading-4"><span data-count="224">0</span> ms</b><span class="caption-2 muted">median to find, erase and prove one person</span></div>
+        <div class="num reveal"><b class="heading-4"><span data-count="30">0</span> of 30</b><span class="caption-2 muted">sampled erasures verified, 0 leaks</span></div>
+      </div>
+      <div class="bars reveal" id="bars">
+        <p class="title-4">Time for one person</p>
+        <div class="brow"><span class="caption-2">Dusted, end to end</span><div class="btrack"><i class="seg s-find" style="--w:1.03%"></i><i class="seg s-erase" style="--w:5.9%"></i><i class="seg s-prove" style="--w:64.4%"></i><i class="seg s-other" style="--w:28.67%"></i></div><b class="caption-3">224 ms</b></div>
+        <div class="brow"><span class="caption-2">Scanning every row instead</span><div class="btrack long"><i class="seg s-naive" style="--w:100%"></i></div><b class="caption-3">3,267 ms</b></div>
+        <ul class="legend caption-5">
+          <li><i class="s-find"></i>Find 2 ms</li><li><i class="s-erase"></i>Erase 13 ms</li><li><i class="s-prove"></i>Prove 144 ms</li><li><i class="s-other"></i>Coordination</li>
+        </ul>
+        <p class="caption-5 muted">The scan row is finding only, with no erase or proof. Both measured on the same 100,000 person dataset.</p>
+      </div>
+    </div>
   </div>
 </section>
 

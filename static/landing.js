@@ -106,7 +106,7 @@
     if (!e.isIntersecting) { navLinks.forEach((a) => a.getAttribute('href') === href && a.classList.remove('cur')); return; }
     navLinks.forEach((a) => a.classList.toggle('cur', a.getAttribute('href') === href));
   }), { rootMargin: '-45% 0px -50% 0px' });
-  ['story', 'how', 'proof', 'faq'].forEach((id) => $('#' + id) && nio.observe($('#' + id)));
+  ['story', 'how', 'proof', 'compare', 'faq'].forEach((id) => $('#' + id) && nio.observe($('#' + id)));
 
   /* ---------- one glance strip: loops Request -> Copies -> Erase -> Proof ---------- */
   const strip = $('#strip');
@@ -185,4 +185,170 @@
   else { let q = false; addEventListener('scroll', () => { if (q) return; q = true; requestAnimationFrame(() => { q = false; draw(); }); }, { passive: true }); }
   addEventListener('resize', draw);
   draw();
+})();
+
+/* ---------- competitor landscape + 3D memory globe ---------- */
+(() => {
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const $ = (s) => document.querySelector(s);
+
+  /* landscape: hover or tap a category to compare it with Dusted */
+  const CATS = {
+    dusted: { tag: 'Dusted', title: 'Erases a person from AI memory, then proves it', names: '',
+      body: 'Finds every derived copy in summaries, embeddings, caches and logs, erases it with approval, and questions the agent to prove it can no longer recall them.',
+      rel: 'Works alongside every category on this chart.' },
+    vault: { tag: 'Prevent', title: 'PII vaults and redaction', names: 'For example Skyflow, Protecto, Private AI, Presidio',
+      body: 'Mask or tokenise personal data before it reaches a prompt, a log or a model. Less gets copied, but copies already made stay where they are.',
+      rel: 'Pairs with Dusted: less to erase later.' },
+    ops: { tag: 'Track', title: 'Privacy request platforms', names: 'For example OneTrust, Transcend, BigID, DataGrail',
+      body: 'Take in deletion requests, find records across databases and SaaS apps, and track each request to closure. Reaching derived copies inside agent memory is not their focus.',
+      rel: 'Pairs with Dusted: they approve and route the request, Dusted handles the AI side.' },
+    mem: { tag: 'Store', title: 'Agent memory layers', names: 'For example Mem0, Zep, Letta',
+      body: 'Store and retrieve what agents remember, with delete by memory item. Tracing what was derived from a memory and testing what the agent still recalls is left to you.',
+      rel: 'Pairs with Dusted: Dusted can run on top of a memory layer.' },
+    unl: { tag: 'Unlearn', title: 'Model unlearning', names: 'For example Hirundo, and research such as AfterDeleteBench',
+      body: 'Removes data or behaviour from a trained model\'s weights and measures it with benchmarks. Copies in memory, retrieval indexes and logs are a separate problem.',
+      rel: 'Pairs with Dusted: weights on one side, memory on the other.' },
+  };
+  const card = $('#landCard'), bubs = [...document.querySelectorAll('.bub')];
+  let curK = 'dusted', swapT = 0;
+  function show(k) {
+    if (k === curK || !CATS[k]) return;
+    curK = k; const c = CATS[k];
+    bubs.forEach((b) => b.classList.toggle('cur', b.dataset.k === k));
+    card.classList.add('swap'); clearTimeout(swapT);
+    swapT = setTimeout(() => {
+      $('#lcTag').textContent = c.tag; $('#lcTitle').textContent = c.title; $('#lcBody').textContent = c.body;
+      $('#lcNames').textContent = c.names; $('#lcRel').textContent = c.rel;
+      card.classList.remove('swap');
+    }, reduce ? 0 : 180);
+  }
+  bubs.forEach((b) => {
+    b.setAttribute('aria-label', CATS[b.dataset.k].title);
+    b.addEventListener('mouseenter', () => show(b.dataset.k));
+    b.addEventListener('focus', () => show(b.dataset.k));
+    b.addEventListener('click', () => show(b.dataset.k));
+  });
+  $('#plot').addEventListener('mouseleave', () => show('dusted'));
+  bubs.find((b) => b.dataset.k === 'dusted').classList.add('cur');
+
+  /* globe: a point cloud of memory rows; one person's copies light up, link, and turn to dust */
+  const cv = $('#globe'), box = cv.parentElement, ctx = cv.getContext('2d');
+  const cap = $('#globeCap'), txt = $('#globeTxt');
+  const small = innerWidth < 700, N = small ? 560 : 1100, K = 11;
+  const pts = [];
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < N; i++) {
+    const y = 1 - (i / (N - 1)) * 2, r = Math.sqrt(1 - y * y), th = golden * i, j = .9 + Math.random() * .1;
+    pts.push({ x: Math.cos(th) * r * j, y: y * j, z: Math.sin(th) * r * j, gone: 0 });
+  }
+  let W = 0, H = 0, dpr = 1;
+  const fit = () => { dpr = Math.min(2, devicePixelRatio || 1); W = box.clientWidth; H = box.clientHeight; cv.width = W * dpr; cv.height = H * dpr; };
+  fit(); addEventListener('resize', fit);
+
+  let ay = 0, ax = -.35, vy = .0045, drag = null, targets = [], dust = [], cycleT0 = 0, phase = '', erased = 0;
+  const LOOP = 9800;
+  function pick() {
+    pts.forEach((p) => (p.gone = 0));
+    const set = new Set();
+    while (set.size < K) set.add((Math.random() * N) | 0);
+    targets = [...set]; erased = 0; dust = [];
+  }
+  pick();
+  function setCap(p, s) {
+    if (phase === p + s) return; phase = p + s;
+    cap.dataset.p = p; txt.textContent = s;
+  }
+  const rot = (p) => {
+    const cy = Math.cos(ay), sy = Math.sin(ay), cx = Math.cos(ax), sx = Math.sin(ax);
+    const x1 = p.x * cy + p.z * sy, z1 = -p.x * sy + p.z * cy;
+    const y2 = p.y * cx - z1 * sx, z2 = p.y * sx + z1 * cx;
+    return [x1, y2, z2];
+  };
+  const proj = ([x, y, z]) => { const R = Math.min(W, H) * .38, s = 3 / (3 - z); return [W / 2 + x * R * s, H / 2 + y * R * s, s, z]; };
+
+  function frame(now) {
+    const t = (now - cycleT0) % LOOP;
+    if (now - cycleT0 >= LOOP) { cycleT0 = now - t; pick(); }
+    if (!drag) ay += vy;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+    const P = reduce ? 'found' : t < 2400 ? 'search' : t < 4600 ? 'found' : t < 7400 ? 'erase' : 'done';
+    const band = P === 'search' ? -1.1 + (t / 2400) * 2.2 : 9;
+    if (P === 'erase') {
+      const want = Math.min(K, Math.floor((t - 4600) / ((7400 - 4600 - 300) / K)) + 1);
+      while (erased < want) {
+        const p = pts[targets[erased]]; p.gone = 1;
+        for (let k = 0; k < 26; k++) dust.push({ x: p.x, y: p.y, z: p.z, vx: (Math.random() - .5) * .018, vy: -Math.random() * .016, vz: (Math.random() - .5) * .018, life: 1, d: .008 + Math.random() * .01, c: Math.random() < .5 ? '#F87171' : '#FCD34D' });
+        erased++;
+      }
+    }
+    if (P === 'search') setCap('search', 'Searching 1,008,947 memory rows');
+    else if (P === 'found') setCap('found', `Found ${K} copies of one person in 2 ms`);
+    else if (P === 'erase') setCap('erase', `Erasing copy ${Math.max(1, erased)} of ${K}`);
+    else setCap('done', 'Verified: 0 copies left, everyone else untouched');
+
+    const isT = new Set(targets);
+    const proj2 = pts.map((p, i) => ({ i, q: proj(rot(p)) }));
+    proj2.sort((a, b) => a.q[3] - b.q[3]);
+    for (const { i, q } of proj2) {
+      if (isT.has(i) && P !== 'search') continue;
+      const [x, y, s, z] = q, depth = (z + 1) / 2;
+      const near = Math.abs(pts[i].y - band) < .09;
+      ctx.globalAlpha = .12 + depth * .55 + (near ? .3 : 0);
+      ctx.fillStyle = near ? '#FCD34D' : P === 'done' ? '#BBF7D0' : '#E5E7EB';
+      ctx.beginPath(); ctx.arc(x, y, (.6 + depth * 1.1) * s * (near ? 1.4 : 1), 0, 7); ctx.fill();
+    }
+    if (P === 'found' || P === 'erase') {
+      const src = proj(rot(pts[targets[0]]));
+      const k = P === 'found' ? Math.min(1, (t - 2400) / 900) : 1;
+      ctx.lineWidth = 1;
+      targets.forEach((ti, n) => {
+        if (n === 0 || pts[ti].gone) return;
+        const q = proj(rot(pts[ti]));
+        ctx.globalAlpha = .5; ctx.strokeStyle = '#F87171';
+        ctx.beginPath(); ctx.moveTo(src[0], src[1]); ctx.lineTo(src[0] + (q[0] - src[0]) * k, src[1] + (q[1] - src[1]) * k); ctx.stroke();
+      });
+      targets.forEach((ti, n) => {
+        if (pts[ti].gone) return;
+        const [x, y, s] = proj(rot(pts[ti])), pulse = 1 + .25 * Math.sin(now / 180 + n);
+        ctx.globalAlpha = .25; ctx.fillStyle = '#F87171'; ctx.beginPath(); ctx.arc(x, y, 9 * s * pulse, 0, 7); ctx.fill();
+        ctx.globalAlpha = 1; ctx.fillStyle = n === 0 ? '#FCA5A5' : '#F87171'; ctx.beginPath(); ctx.arc(x, y, 3.6 * s, 0, 7); ctx.fill();
+      });
+    }
+    dust = dust.filter((d) => d.life > 0);
+    for (const d of dust) {
+      d.x += d.vx; d.y += d.vy; d.z += d.vz; d.vy -= .0004; d.life -= d.d;
+      const [x, y, s] = proj(rot(d));
+      ctx.globalAlpha = Math.max(0, d.life); ctx.fillStyle = d.c; ctx.beginPath(); ctx.arc(x, y, 1.3 * s, 0, 7); ctx.fill();
+    }
+    if (P === 'done') {
+      const k = Math.min(1, (t - 7400) / 1400), R = Math.min(W, H) * .38;
+      ctx.globalAlpha = (1 - k) * .7; ctx.strokeStyle = '#4ADE80'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(W / 2, H / 2, R * (1 + k * .25), 0, 7); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  let live = false, raf = 0, to = 0;
+  function loop() {
+    let done = false;
+    const step = () => { if (done) return; done = true; cancelAnimationFrame(raf); clearTimeout(to); if (!live) return; frame(performance.now()); loop(); };
+    raf = requestAnimationFrame(step); to = setTimeout(step, 50);
+  }
+  if (reduce) { cycleT0 = performance.now() - 3000; frame(performance.now()); }
+  else {
+    new IntersectionObserver(([e]) => {
+      const was = live; live = e.isIntersecting && !document.hidden;
+      if (live && !was) { if (!cycleT0) cycleT0 = performance.now(); loop(); }
+    }, { threshold: .15 }).observe(box);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) live = false; else { const r = box.getBoundingClientRect(); if (r.bottom > 0 && r.top < innerHeight && !live) { live = true; loop(); } } });
+  }
+  box.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, ay, ax }; box.setPointerCapture(e.pointerId); });
+  box.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    ay = drag.ay + (e.clientX - drag.x) * .008; ax = Math.max(-1.2, Math.min(1.2, drag.ax + (e.clientY - drag.y) * .006));
+    if (reduce) frame(performance.now());
+  });
+  const end = () => { drag = null; };
+  box.addEventListener('pointerup', end); box.addEventListener('pointercancel', end);
 })();

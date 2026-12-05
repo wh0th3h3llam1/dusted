@@ -321,7 +321,7 @@ def scale_build():
                          "load_seconds": round(time.time() - t0, 2),
                          "db_mb": round(os.path.getsize(path) / 1e6, 1)}
             else:
-                w, stats = scale_mod.generate(path, people=100_000, companies=500)
+                w, stats = scale_mod.generate(path, people=int(os.getenv("DUSTED_SCALE_PEOPLE", "100000")), companies=500)
             rules, probes, _ = evals.derive_v2()
             evals._set_playbook(w, rules, probes)
             SCALE["w"] = w
